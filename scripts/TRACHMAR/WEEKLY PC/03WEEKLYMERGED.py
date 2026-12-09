@@ -9,13 +9,12 @@ from decimal import Decimal, InvalidOperation
 # NOTE: PyQt5 dialog components removed - GOJI now handles file manager window natively
 
 # Get job parameters from command line arguments
-if len(sys.argv) == 4:  # Changed from >= to ==
-    job_number = sys.argv[1]
-    month = sys.argv[2]
-    week = sys.argv[3]
+if len(sys.argv) in (4, 5):
+    job_number, month, week = sys.argv[1:4]
+    mail_class = sys.argv[4] if len(sys.argv) == 5 else ""
     print(f"Job parameters: {job_number} {month}.{week}")
 else:
-    print("Error: Invalid parameters. Usage: script.py <job_number> <month> <week>")
+    print("Error: Invalid parameters. Usage: script.py <job_number> <month> <week> [mail_class]")
     sys.exit(1)
 
 CANONICAL_TM_WEEKLY_BASE = r"C:\Goji\AUTOMATION\TRACHMAR\WEEKLY PC"
@@ -280,6 +279,32 @@ def rename_proof_pdf():
         print(f"Error renaming PDF file: {str(e)}")
         return False
 
+def rename_bulk_mailer_paperwork():
+    """Rename the Standard presort paperwork in its export folder."""
+    paperwork_dir = r"C:\Users\JCox\Desktop\PPWK Temp"
+    for suffix in ("PresortReports.pdf", "TT.pdf", "PT.pdf"):
+        original_name = f"TM WPC_{suffix}"
+        renamed_name = f"{job_number} TM WPC {month}{week}_{suffix}"
+        original_path = os.path.join(paperwork_dir, original_name)
+        renamed_path = os.path.join(paperwork_dir, renamed_name)
+
+        if not os.path.isfile(original_path):
+            if not os.path.isfile(renamed_path):
+                print(f"WARNING: Bulk Mailer paperwork not found: {original_path}")
+            continue
+
+        if os.path.lexists(renamed_path):
+            print(f"WARNING: Could not rename {original_name}; {renamed_name} already exists.")
+            continue
+
+        try:
+            os.rename(original_path, renamed_path)
+        except OSError as error:
+            print(f"WARNING: Could not rename Bulk Mailer paperwork {original_name}: {error}")
+        else:
+            print(f"Renamed Bulk Mailer paperwork: {original_name} -> {renamed_name}")
+
+
 # NOTE: DragDropListWidget class removed - GOJI now handles drag-and-drop natively
 
 # NOTE: FileManagerDialog class removed - GOJI now handles file manager dialog natively
@@ -523,6 +548,9 @@ except Exception as e:
 # Rename PDF file in PROOF directory
 print("\nRenaming PDF file in PROOF directory...")
 pdf_renamed = rename_proof_pdf()
+
+if mail_class == "STANDARD":
+    rename_bulk_mailer_paperwork()
 
 # REPLACED: Instead of opening Explorer windows, show Qt modal dialog
 print("\nOpening file manager dialog...")

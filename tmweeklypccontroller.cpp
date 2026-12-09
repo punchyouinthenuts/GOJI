@@ -1313,7 +1313,7 @@ void TMWeeklyPCController::onRunWeeklyMergedClicked()
 
     // Prepare arguments for the script
     QStringList arguments;
-    arguments << jobNumber << month << week;
+    arguments << jobNumber << month << week << m_classDDbox->currentText();
 
     // Track which script is being executed
     m_lastExecutedScript = "weeklymerged";
