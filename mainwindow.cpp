@@ -849,6 +849,11 @@ void MainWindow::closeEvent(QCloseEvent *event)
         event->ignore();
         return;
     }
+    if (m_tmmaController && m_tmmaController->isFinalStepRunning()) {
+        logToTerminal("Finish the TM MA Final Step before exiting GOJI.");
+        event->ignore();
+        return;
+    }
     Logger::instance().info("Handling close event...");
 
     // NEW FEATURE: Close all active jobs across all tabs before exit

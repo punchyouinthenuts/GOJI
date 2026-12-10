@@ -8,9 +8,12 @@ import csv
 import hashlib
 import os
 import re
+import shutil
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -18,6 +21,7 @@ import pandas as pd
 
 
 DEFAULT_BASE_PATH = Path(r"C:/Goji/AUTOMATION/TRACHMAR/MA")
+DEFAULT_NETWORK_ROOT = Path(r"\\NAS1069D9\AMPrintData")
 SUPPORTED_EXTENSIONS = {".xlsx", ".xls", ".csv"}
 REQUIRED_SOURCE_HEADERS = [
     "Provider First",
@@ -491,7 +495,102 @@ def promote_final_pair(
         output_stage.unlink(missing_ok=True)
 
 
-def run(base_path: Path, raw_job_number: str, raw_count: str) -> tuple[Path, Path]:
+def verify_completed_outputs(
+    source_path: Path, output_target: Path, merged_target: Path, entered_count: int
+) -> None:
+    raw_headers, raw_rows = read_raw_source(source_path)
+    output = read_csv_table(output_target, "local final print CSV")
+    merged = read_csv_table(merged_target, "local final merged CSV")
+    require_headers(output, ["Pallet Number"], "local final print CSV")
+    if (
+        "MATCHID" in output.headers
+        or len(output.rows) != entered_count
+        or any(pallet_number_is_minus_one(value) for value in output.column("Pallet Number"))
+    ):
+        raise FinalProcessError("The existing local print CSV failed final output validation.")
+
+    status_index = len(raw_headers)
+    if (
+        merged.headers[status_index:] != ["mailed", *CURRENT_HEADERS]
+        or [row[:status_index] for row in merged.rows] != raw_rows
+        or any(row[status_index] not in {"13", "14"} for row in merged.rows)
+        or sum(row[status_index] == "13" for row in merged.rows) != entered_count
+    ):
+        raise FinalProcessError("The existing local merged CSV does not match the source and mailing count.")
+
+
+def previous_network_job(network_root: Path, year: str, job_number: str) -> Path:
+    year_folders = sorted(
+        (folder for folder in network_root.iterdir()
+         if re.fullmatch(r"[0-9]{4}_SrcFiles", folder.name, re.IGNORECASE)
+         and folder.name[:4] <= year and folder.is_dir()),
+        reverse=True,
+    )
+    for year_folder in year_folders:
+        customer_folder = year_folder / "T" / "Trachmar"
+        if not customer_folder.is_dir():
+            continue
+        candidates = [
+            folder for folder in customer_folder.iterdir()
+            if re.fullmatch(r"[0-9]{5}_MA", folder.name, re.IGNORECASE)
+            and folder.name[:5] < job_number and folder.is_dir()
+        ]
+        if candidates:
+            return max(candidates, key=lambda folder: folder.name[:5])
+    raise FinalProcessError(f"No earlier TM MA network folder was found for job {job_number}.")
+
+
+def copy_directory_layout(source: Path, destination: Path) -> None:
+    destination.mkdir()
+    for child in source.iterdir():
+        info = child.lstat()
+        if stat.S_ISDIR(info.st_mode) and not (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            copy_directory_layout(child, destination / child.name)
+
+
+def deliver_print_csv(source: Path, network_root: Path, year: str, job_number: str) -> Path:
+    job_folder = network_root / f"{year}_SrcFiles" / "T" / "Trachmar" / f"{job_number}_MA"
+    data_subfolder = Path("HP Indigo") / "DATA"
+    if not job_folder.is_dir():
+        template = previous_network_job(network_root, year, job_number)
+        job_folder.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=f".{job_number}_MA.", dir=job_folder.parent) as staging:
+            staged_job = Path(staging) / job_folder.name
+            copy_directory_layout(template, staged_job)
+            (staged_job / data_subfolder).mkdir(parents=True, exist_ok=True)
+            try:
+                staged_job.rename(job_folder)
+            except FileExistsError:
+                if not job_folder.is_dir():
+                    raise
+        emit("INFO", f"Using TM MA network folder {job_folder} (layout from {template}).")
+
+    print_folder = job_folder / data_subfolder
+    print_folder.mkdir(parents=True, exist_ok=True)
+    target = print_folder / source.name
+    expected_digest = file_digest(source)
+    if not target.exists():
+        staged_file = create_stage_path(target)
+        try:
+            shutil.copyfile(source, staged_file)
+            if file_digest(staged_file) != expected_digest:
+                raise OSError("The staged network copy does not match the local print CSV.")
+            try:
+                staged_file.rename(target)
+            except FileExistsError:
+                pass  # Another delivery may have installed this same print CSV.
+        finally:
+            staged_file.unlink(missing_ok=True)
+    if not target.is_file() or file_digest(target) != expected_digest:
+        raise FinalProcessError(f"The network print file differs from the local CSV: {target}")
+    return target.absolute()
+
+
+def run(
+    base_path: Path, raw_job_number: str, raw_count: str, *, reuse_final_outputs: bool = False
+) -> tuple[Path, Path]:
     job_number = validate_job_number(raw_job_number)
     entered_count = parse_count(raw_count)
     data_path = base_path / "DATA"
@@ -500,6 +599,15 @@ def run(base_path: Path, raw_job_number: str, raw_count: str) -> tuple[Path, Pat
 
     merged_target = data_path / f"{source_path.stem}_MERGED.csv"
     output_target = data_path / f"{job_number} TM MA_{entered_count}.csv"
+    output_path = data_path / "OUTPUT.csv"
+    if (
+        reuse_final_outputs and not output_path.exists()
+        and merged_target.is_file() and output_target.is_file()
+    ):
+        verify_completed_outputs(source_path, output_target, merged_target, entered_count)
+        emit("INFO", "Reusing verified local final CSVs for TM MA network delivery.")
+        return output_target, merged_target
+
     for target in (merged_target, output_target):
         if target.exists():
             raise FinalProcessError(
@@ -510,7 +618,6 @@ def run(base_path: Path, raw_job_number: str, raw_count: str) -> tuple[Path, Pat
     input_path = data_path / "INPUT.csv"
     move_path = data_path / "MOVE UPDATES.csv"
     not_mailed_path = data_path / "NOT MAILED.csv"
-    output_path = data_path / "OUTPUT.csv"
 
     raw_headers, raw_rows = read_raw_source(source_path)
     mapping = read_csv_table(mapping_path, "TMMA SOURCE.csv")
@@ -713,8 +820,6 @@ def run(base_path: Path, raw_job_number: str, raw_count: str) -> tuple[Path, Pat
         f"Created {merged_target.name} with {len(merged_rows)} source records and "
         f"{output_target.name} with {entered_count} mailed records.",
     )
-    print(f"TMMA_FINAL_OUTPUT_FILE={output_target.resolve()}", flush=True)
-    print(f"TMMA_FINAL_MERGED_FILE={merged_target.resolve()}", flush=True)
     return output_target, merged_target
 
 
@@ -724,6 +829,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("job_number")
     parser.add_argument("count")
+    parser.add_argument("--year", help="Job year. Supplying it enables network print delivery in the current calendar year.")
+    parser.add_argument("--network-root", type=Path, default=DEFAULT_NETWORK_ROOT,
+                        help="Share containing the year-specific source folders")
     parser.add_argument(
         "--base-path",
         type=Path,
@@ -736,7 +844,23 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     try:
-        run(args.base_path, args.job_number, args.count)
+        if args.year is not None and not re.fullmatch(r"[0-9]{4}", args.year):
+            raise FinalProcessError(f"Invalid job year for network delivery: {args.year}")
+        output, merged = run(args.base_path, args.job_number, args.count,
+                             reuse_final_outputs=args.year is not None)
+        if args.year is not None:
+            try:
+                production_year = str(date.today().year)
+                print_path = deliver_print_csv(output, args.network_root, production_year, args.job_number)
+            except (OSError, FinalProcessError) as exc:
+                raise FinalProcessError(
+                    "The final CSVs are saved locally. TM MA network delivery failed. "
+                    f"Resolve the following issue and retry Final Step: {exc}"
+                ) from exc
+            emit("SUCCESS", f"Verified TM MA print CSV on the network: {print_path}")
+            print(f"TMMA_NETWORK_PRINT_FILE={print_path}", flush=True)
+        print(f"TMMA_FINAL_OUTPUT_FILE={output.resolve()}", flush=True)
+        print(f"TMMA_FINAL_MERGED_FILE={merged.resolve()}", flush=True)
         return 0
     except FinalProcessError as exc:
         emit("ERROR", str(exc))

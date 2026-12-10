@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 
@@ -13,6 +14,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = SCRIPT_DIR.parents[2]
 INITIAL = SCRIPT_DIR / "01 INITIAL.py"
 FINAL = SCRIPT_DIR / "02 FINAL PROCESS.py"
+PRODUCTION_YEAR = date.today().year
 HEADERS = [
     "Provider First",
     "Provider Last",
@@ -85,10 +87,10 @@ class TMMAScriptTests(unittest.TestCase):
 
     @staticmethod
     def run_final(
-        base: Path, job: str, count: str
+        base: Path, job: str, count: str, *extra_args: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(FINAL), job, count, "--base-path", str(base)],
+            [sys.executable, str(FINAL), job, count, "--base-path", str(base), *extra_args],
             text=True,
             capture_output=True,
             check=False,
@@ -810,6 +812,72 @@ class TMMAScriptTests(unittest.TestCase):
         status_index = headers.index("mailed")
         self.assertEqual([row[status_index] for row in rows], ["13", "13", "13"])
 
+    def test_final_copies_previous_job_layout_and_delivers_only_print_csv(self) -> None:
+        self.prepare_final(total=3, output_count=2)
+        network = self.base / "network"
+        trachmar = network / f"{PRODUCTION_YEAR}_SrcFiles" / "T" / "Trachmar"
+        template = trachmar / "61214_MA"
+        layout = ["HP Indigo/DATA", "HP Indigo/PRINT", "HP Indigo/PROOF",
+                  "Original Files", "PDF for Client/Previous proofs"]
+        for directory in layout:
+            (template / directory).mkdir(parents=True)
+        (template / "HP Indigo" / "DATA" / "prior print.csv").write_bytes(b"previous print job")
+        (template / "Original Files" / "old_MERGED.csv").write_bytes(b"previous merged job")
+        (trachmar / "62068_PC" / "Different Layout").mkdir(parents=True)
+        (trachmar / "62070_MA" / "Future Layout").mkdir(parents=True)
+
+        job_year = PRODUCTION_YEAR + 1
+        args = ("--year", str(job_year), "--network-root", str(network))
+        result = self.run_final(self.base, "62069", "2", *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        job_folder = trachmar / "62069_MA"
+        print_path = job_folder / "HP Indigo" / "DATA" / "62069 TM MA_2.csv"
+        local_print = self.base / "DATA" / print_path.name
+        self.assertEqual(print_path.read_bytes(), local_print.read_bytes())
+        self.assertEqual(
+            {path.relative_to(job_folder) for path in job_folder.rglob("*") if path.is_dir()},
+            {path.relative_to(template) for path in template.rglob("*") if path.is_dir()},
+        )
+        self.assertEqual([path for path in job_folder.rglob("*") if path.is_file()], [print_path])
+        self.assertIn(f"TMMA_NETWORK_PRINT_FILE={print_path}", result.stdout)
+        self.assertFalse((network / f"{job_year}_SrcFiles").exists())
+        self.assertTrue((self.base / "DATA" / "source_MERGED.csv").is_file())
+
+        result = self.run_final(self.base, "62069", "2", *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Reusing verified local final CSVs", result.stdout)
+        self.assertEqual(print_path.read_bytes(), local_print.read_bytes())
+
+    def test_network_failure_leaves_completed_outputs_and_retry_preserves_existing_file(self) -> None:
+        self.prepare_final(total=3, output_count=2)
+        network = self.base / "network"
+        network.mkdir()
+        args = ("--year", str(PRODUCTION_YEAR), "--network-root", str(network))
+        result = self.run_final(self.base, "62069", "2", *args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("No earlier TM MA network folder was found", result.stdout)
+        self.assertNotIn("TMMA_NETWORK_PRINT_FILE=", result.stdout)
+        local_print = self.base / "DATA" / "62069 TM MA_2.csv"
+        original_print = local_print.read_bytes()
+        self.assertTrue((self.base / "DATA" / "source_MERGED.csv").is_file())
+
+        old_year = network / f"{PRODUCTION_YEAR - 1}_SrcFiles" / "T" / "Trachmar"
+        (old_year / "61214_MA" / "Previous Year Layout").mkdir(parents=True)
+        result = self.run_final(self.base, "62069", "2", *args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        new_job = network / f"{PRODUCTION_YEAR}_SrcFiles" / "T" / "Trachmar" / "62069_MA"
+        self.assertTrue((new_job / "Previous Year Layout").is_dir())
+        print_path = new_job / "HP Indigo" / "DATA" / local_print.name
+        self.assertEqual(print_path.read_bytes(), original_print)
+
+        print_path.write_bytes(b"existing different print file")
+        result = self.run_final(self.base, "62069", "2", *args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("network print file differs", result.stdout)
+        self.assertNotIn("TMMA_NETWORK_PRINT_FILE=", result.stdout)
+        self.assertEqual(print_path.read_bytes(), b"existing different print file")
+        self.assertEqual(local_print.read_bytes(), original_print)
+
     def test_popup_and_controller_source_contract(self) -> None:
         dialog_header = (PROJECT_ROOT / "tmmaemaildialog.h").read_text(encoding="utf-8")
         dialog_source = (PROJECT_ROOT / "tmmaemaildialog.cpp").read_text(encoding="utf-8")
@@ -817,12 +885,14 @@ class TMMAScriptTests(unittest.TestCase):
         drag_source = (PROJECT_ROOT / "tmfleremailfilelistwidget.cpp").read_text(
             encoding="utf-8"
         )
-        self.assertIn("const QStringList& filePaths", dialog_header)
-        self.assertIn("for (const QString& filePath : m_filePaths)", dialog_source)
+        self.assertIn("const QString& mergedFilePath", dialog_header)
+        self.assertIn("const QFileInfo fileInfo(mergedFilePath)", dialog_source)
+        self.assertIn("QApplication::clipboard()->setText(printPath)", dialog_source)
         self.assertIn("DRAG & DROP FILE INTO E-MAIL", dialog_source)
         self.assertIn("TMMA_FINAL_OUTPUT_FILE=", controller)
         self.assertIn("TMMA_FINAL_MERGED_FILE=", controller)
-        self.assertIn("{outputFilePath, mergedFilePath}", controller)
+        self.assertIn("TMMA_NETWORK_PRINT_FILE=", controller)
+        self.assertIn("showFinalEmailDialog(m_finalMergedFilePath, m_networkPrintFilePath)", controller)
         self.assertIn("QUrl::fromLocalFile", drag_source)
         self.assertIn("drag->exec(Qt::CopyAction)", drag_source)
 

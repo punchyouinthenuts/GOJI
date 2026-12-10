@@ -59,6 +59,7 @@ public:
     bool isJobDataLocked() const;
     bool isPostageDataLocked() const;
     bool hasActiveJob() const;
+    bool isFinalStepRunning() const;
 
     void outputToTerminal(const QString& message, MessageType type) override;
     QTableView* getTrackerWidget() const override;
@@ -114,8 +115,8 @@ private:
     void updateHtmlDisplay();
     void loadHtmlFile(const QString& resourcePath);
     void refreshTracker();
-    void showFinalEmailDialog(const QString& outputFilePath,
-                              const QString& mergedFilePath);
+    void showFinalEmailDialog(const QString& mergedFilePath,
+                              const QString& networkPrintFilePath);
     void clearActiveIdentity();
 
     TMMAFileManager* m_fileManager;
@@ -156,6 +157,7 @@ private:
     QString m_lastExecutedScript;
     QString m_finalOutputFilePath;
     QString m_finalMergedFilePath;
+    QString m_networkPrintFilePath;
     QPointer<TMMAEmailDialog> m_emailDialog;
 };
 

@@ -2,7 +2,7 @@
 #define TMMAEMAILDIALOG_H
 
 #include <QDialog>
-#include <QStringList>
+#include <QString>
 
 class QLabel;
 class QPushButton;
@@ -13,10 +13,11 @@ class TMMAEmailDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit TMMAEmailDialog(const QStringList& filePaths, QWidget* parent = nullptr);
+    explicit TMMAEmailDialog(const QString& mergedFilePath,
+                             const QString& networkPrintFilePath,
+                             QWidget* parent = nullptr);
 
 private:
-    QStringList m_filePaths;
     QLabel* m_headingLabel;
     TMFLEREmailFileListWidget* m_fileList;
     QLabel* m_helpLabel;

@@ -307,6 +307,11 @@ bool TMMAController::hasActiveJob() const
     return hasActiveIdentity();
 }
 
+bool TMMAController::isFinalStepRunning() const
+{
+    return m_scriptRunning && m_activeScript == QStringLiteral("02 FINAL PROCESS");
+}
+
 bool TMMAController::validateJobData() const
 {
     const QString jobNumber = getJobNumber();
@@ -936,7 +941,7 @@ void TMMAController::onFinalStepClicked()
         return;
     }
     startScript(QStringLiteral("02 FINAL PROCESS"),
-                {m_activeJobNumber, QString::number(count)});
+                {m_activeJobNumber, QString::number(count), QStringLiteral("--year"), m_activeYear});
 }
 
 bool TMMAController::startScript(const QString& scriptName, const QStringList& arguments)
@@ -960,6 +965,7 @@ bool TMMAController::startScript(const QString& scriptName, const QStringList& a
     m_lastExecutedScript = scriptName;
     m_finalOutputFilePath.clear();
     m_finalMergedFilePath.clear();
+    m_networkPrintFilePath.clear();
     m_scriptRunning = true;
     updateControlStates();
     saveJobState();
@@ -985,6 +991,11 @@ void TMMAController::onScriptOutput(const QString& output)
     if (line.startsWith(QStringLiteral("TMMA_FINAL_MERGED_FILE="))) {
         m_finalMergedFilePath = QDir::fromNativeSeparators(
             line.mid(QStringLiteral("TMMA_FINAL_MERGED_FILE=").size()));
+        return;
+    }
+    if (line.startsWith(QStringLiteral("TMMA_NETWORK_PRINT_FILE="))) {
+        m_networkPrintFilePath = QDir::fromNativeSeparators(
+            line.mid(QStringLiteral("TMMA_NETWORK_PRINT_FILE=").size()));
         return;
     }
     if (line.startsWith(QStringLiteral("ERROR:"), Qt::CaseInsensitive)) {
@@ -1021,15 +1032,16 @@ void TMMAController::onScriptFinished(int exitCode, QProcess::ExitStatus exitSta
         const QFileInfo mergedFileInfo(m_finalMergedFilePath);
         if (m_finalOutputFilePath.isEmpty()
             || m_finalMergedFilePath.isEmpty()
+            || m_networkPrintFilePath.isEmpty()
             || m_finalOutputFilePath == m_finalMergedFilePath
             || !outputFileInfo.isFile()
             || !mergedFileInfo.isFile()) {
             outputToTerminal(
-                QStringLiteral("TMMA FINAL completed without reporting both valid attachment files."),
+                QStringLiteral("TMMA FINAL completed without reporting the local CSVs and the network print file."),
                 Error);
             return;
         }
-        showFinalEmailDialog(m_finalOutputFilePath, m_finalMergedFilePath);
+        showFinalEmailDialog(m_finalMergedFilePath, m_networkPrintFilePath);
     }
 }
 
@@ -1092,6 +1104,10 @@ void TMMAController::onFileDropError(const QString& errorMessage)
 
 bool TMMAController::autoSaveAndCloseCurrentJob()
 {
+    if (isFinalStepRunning()) {
+        outputToTerminal(QStringLiteral("Wait for TMMA Final Step before closing the job."), Warning);
+        return false;
+    }
     if (m_identityRecoveryBlocked) {
         outputToTerminal(QStringLiteral("TMMA close is blocked until the pending identity recovery is resolved."), Error);
         return false;
@@ -1136,6 +1152,7 @@ void TMMAController::resetToDefaults()
     m_lastExecutedScript.clear();
     m_finalOutputFilePath.clear();
     m_finalMergedFilePath.clear();
+    m_networkPrintFilePath.clear();
     clearActiveIdentity();
 
     if (m_jobNumberBox) {
@@ -1447,14 +1464,14 @@ void TMMAController::showTableContextMenu(const QPoint& position)
     }
 }
 
-void TMMAController::showFinalEmailDialog(const QString& outputFilePath,
-                                          const QString& mergedFilePath)
+void TMMAController::showFinalEmailDialog(const QString& mergedFilePath,
+                                         const QString& networkPrintFilePath)
 {
     if (m_emailDialog) {
         m_emailDialog->close();
     }
     m_emailDialog = new TMMAEmailDialog(
-        {outputFilePath, mergedFilePath}, qobject_cast<QWidget*>(parent()));
+        mergedFilePath, networkPrintFilePath, qobject_cast<QWidget*>(parent()));
     m_emailDialog->setAttribute(Qt::WA_DeleteOnClose);
     m_emailDialog->show();
 }
