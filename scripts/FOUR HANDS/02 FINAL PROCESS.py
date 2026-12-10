@@ -18,6 +18,7 @@ import sys
 import time
 import traceback
 import zipfile
+from datetime import date
 from pathlib import Path
 
 print("=== INITIALIZING ===")
@@ -261,7 +262,7 @@ def _copy_optional_indd(source: Path, final_path: Path):
             pass
 
 
-def _lookbook_root(year: str, job_number: str) -> Path:
+def _lookbook_root(year: int, job_number: str) -> Path:
     return FOUR_HANDS_NAS_BASE / f"{year}_SrcFiles" / "F" / "Four Hands" / f"{job_number}_LookBookLabels"
 
 
@@ -320,7 +321,8 @@ def _deliver_residential(local_csv: Path, year: str, job_number: str) -> Path:
     if not year.isdigit():
         raise ValueError(f"Residential network year must be numeric: {year!r}")
     current_job = int(job_number)
-    root = _lookbook_root(year, job_number)
+    production_year = date.today().year
+    root = _lookbook_root(production_year, job_number)
     was_complete, missing = _inspect_lookbook_tree(root)
 
     if was_complete:
@@ -328,7 +330,7 @@ def _deliver_residential(local_csv: Path, year: str, job_number: str) -> Path:
     else:
         if missing:
             print("LookBookLabels tree is incomplete; missing: " + ", ".join(str(item) for item in missing))
-        previous_indd = _find_previous_indd(int(year), current_job)
+        previous_indd = _find_previous_indd(production_year, current_job)
         _create_missing_lookbook_dirs(root)
         if previous_indd:
             target_indd = root / f"{job_number}_FH_LookBook_Label.indd"

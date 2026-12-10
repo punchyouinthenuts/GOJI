@@ -464,7 +464,8 @@ def post_print_process(job_number, month, week, year, session_start_raw, baselin
         # Define paths
         weekly_base_path = resolve_tm_weekly_base_path()
         source_print_path = os.path.join(weekly_base_path, "JOB", "PRINT")
-        nas_base_path = f"\\\\NAS1069D9\\AMPrintData\\{year}_SrcFiles\\T\\Trachmar"
+        production_year = datetime.now().year
+        nas_base_path = f"\\\\NAS1069D9\\AMPrintData\\{production_year}_SrcFiles\\T\\Trachmar"
         job_folder_path = os.path.join(nas_base_path, job_number)
         week_folder_path = os.path.join(job_folder_path, week_number)
         fallback_path = os.path.join(r"C:\Users\JCox\Desktop\MOVE TO NETWORK DRIVE", job_number, week_number)

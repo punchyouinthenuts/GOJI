@@ -33,6 +33,7 @@ import shutil
 import sys
 import re
 from datetime import datetime
+from pathlib import PureWindowsPath
 
 import pandas as pd
 
@@ -41,6 +42,13 @@ import pandas as pd
 
 def timestamp_suffix() -> str:
     return datetime.now().strftime('%Y%m%d%H%M%S')
+
+def resolve_network_base(network_base: str, job_year: str) -> str:
+    # GOJI passes a full path built from the selected job year. Preserve custom paths.
+    goji_network_base = r"\\NAS1069D9\AMPrintData\{}_SrcFiles\T\Trachmar"
+    if PureWindowsPath(network_base) == PureWindowsPath(goji_network_base.format(job_year)):
+        return goji_network_base.format(datetime.now().year)
+    return network_base
 
 def text_value(value):
     return '' if pd.isna(value) else str(value).strip()
@@ -423,7 +431,7 @@ def main():
     # year is parsed for consistency with prearchive phase; not used in archive path
     archive_dir = os.path.join(args.archive_root, f"{job} {mon}")  # TERM archive naming
     backup_dir = args.backup_dir
-    network_base = args.network_base
+    network_base = resolve_network_base(args.network_base, year)
 
     os.makedirs(work_dir, exist_ok=True)
     os.makedirs(archive_dir, exist_ok=True)

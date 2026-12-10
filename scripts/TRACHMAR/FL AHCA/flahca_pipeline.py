@@ -305,14 +305,14 @@ def find_print_folder(network_root, job):
 
 
 def deliver_print(content, identity, maximum, delivery_dir=None, network_root=None, fallback_dir=None):
-    job, year, _ = identity
+    job = identity[0]
     filename = f"{job} TRACHMAR FL AHCA_{maximum}.csv"
     if delivery_dir is not None:
         destination = delivery_dir / filename
         publish({destination: content})
         return destination
     network_root = network_root if network_root is not None else Path(
-        rf"\\NAS1069D9\AMPrintData\{year}_SrcFiles\T\Trachmar")
+        rf"\\NAS1069D9\AMPrintData\{date.today().year}_SrcFiles\T\Trachmar")
     intended = network_root / f"{job}_FLAHCA" / "HP Indigo" / "DATA"
     for attempt in range(3):
         try:

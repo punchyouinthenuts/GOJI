@@ -28,7 +28,7 @@ MOVE_BASKET  = r"C:\Users\JCox\Desktop\MOVE TO NETWORK DRIVE"
 MOVE_UPDATES = os.path.join(DATA_DIR, "MOVE UPDATES.csv")
 
 # ---- Network drop ----
-# \\NAS1069D9\AMPrintData\{YYYY}_SrcFiles\T\Trachmar\{job}_FARMWORKERS\HP Indigo\DATA
+# \\NAS1069D9\AMPrintData\{production_year}_SrcFiles\T\Trachmar\{job}_FARMWORKERS\HP Indigo\DATA
 NAS_ROOT = r"\\NAS1069D9\AMPrintData"
 
 # ---- Temp / rollback ----
@@ -248,18 +248,19 @@ def rename_merged(job_number: str):
         rollback()
 
 
-def copy_sorted_to_destination(sorted_path: str, job_number: str, year: str, network_base: str = None):
+def copy_sorted_to_destination(sorted_path: str, job_number: str, network_base: str = None):
     """
-    Copy '{job} FARMWORKERS (SORTED).csv' to NAS folder if the NAS root exists.
+    Copy the sorted CSV to the current calendar year's NAS folder.
     If the NAS root is not reachable, copy to MOVE TO NETWORK DRIVE.
     """
     nas_root = network_base if network_base else NAS_ROOT
 
     try:
         if os.path.exists(nas_root):
-            # NAS root is reachable: create year/T/Trachmar and job folders as needed
-            nas_year   = os.path.join(nas_root, f"{year}_SrcFiles", "T", "Trachmar")
-            job_folder = os.path.join(nas_year, f"{job_number}_FARMWORKERS")
+            production_year = datetime.now().year
+            job_folder = os.path.join(
+                nas_root, f"{production_year}_SrcFiles", "T", "Trachmar", f"{job_number}_FARMWORKERS"
+            )
             indigo_data = os.path.join(job_folder, "HP Indigo", "DATA")
 
             # Create expanded directory structure
@@ -351,12 +352,7 @@ def main():
         merged            = process_mailing_status()           # builds FARMWORKERS_MERGED.csv
         sorted_with_title = add_title_column(job)              # adds Title to sorted file
         renamed           = rename_merged(job)                 # job-prefixed merged
-        drop_path         = copy_sorted_to_destination(
-            sorted_with_title,
-            job,
-            yr,
-            args.network_base,
-        )
+        copy_sorted_to_destination(sorted_with_title, job, args.network_base)
 
         print("\n=== PREARCHIVE PHASE COMPLETE ===")
         print("Please review the files in DATA folder before proceeding to archive.")

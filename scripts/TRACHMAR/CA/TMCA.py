@@ -13,7 +13,7 @@
 #   C:\Goji\AUTOMATION\TRACHMAR\CA\EDR\INPUT|OUTPUT|MERGED|ARCHIVE
 #
 # Invocation examples (GOJI):
-#   python TMCA.py --phase process --job 46655 --ba-input "C:\Goji\AUTOMATION\TRACHMAR\CA\BA\INPUT" --edr-input "C:\Goji\AUTOMATION\TRACHMAR\CA\EDR\INPUT" --w-dest "W:/" --nas-base "\\NAS1069D9\AMPrintData" --year 2026
+#   python TMCA.py --phase process --job 46655 --ba-input "C:\Goji\AUTOMATION\TRACHMAR\CA\BA\INPUT" --edr-input "C:\Goji\AUTOMATION\TRACHMAR\CA\EDR\INPUT" --w-dest "W:/" --nas-base "\\NAS1069D9\AMPrintData"
 #   python TMCA.py --phase archive --job 46655 --ba-input "C:\Goji\AUTOMATION\TRACHMAR\CA\BA\INPUT" --edr-input "C:\Goji\AUTOMATION\TRACHMAR\CA\EDR\INPUT"
 #
 from __future__ import annotations
@@ -1070,7 +1070,7 @@ def phase_process(args: argparse.Namespace) -> int:
     w_fallback = Path(args.w_fallback)
     nas_base = Path(args.nas_base)
     nas_fallback = Path(args.nas_fallback)
-    year = str(args.year)
+    production_year = str(datetime.now().year)
 
     try:
         # Defensive single-side enforcement inside script
@@ -1145,8 +1145,8 @@ def phase_process(args: argparse.Namespace) -> int:
         w_drive_files: List[str] = []
         nas_files:     List[str] = []
 
+        nas_pref = compute_nas_dest(nas_base, production_year, job, job_type)
         if out_csvs:
-            nas_pref = compute_nas_dest(nas_base, year, job, job_type)
             w_dest, nas_dest = plan_destinations(w_pref, w_fallback, nas_pref, nas_fallback)
 
             placements = create_and_copy_deliverables(paths, rm, job, out_csvs, w_dest, nas_dest)
@@ -1162,9 +1162,8 @@ def phase_process(args: argparse.Namespace) -> int:
         else:
             # All input rows were blank-address; no deliverables to copy.
             # Still resolve destinations so nas_dest/w_dest strings are valid for the UI.
-            nas_dest     = compute_nas_dest(nas_base, year, job, job_type)
             w_dest_str   = str(w_pref)
-            nas_dest_str = str(nas_dest)
+            nas_dest_str = str(nas_pref)
 
         result = {
             "job_type":       job_type,
@@ -1249,7 +1248,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--w-fallback", default=r"C:\Users\JCox\Desktop\MOVE TO BUSKRO", help="Fallback destination when W: unavailable")
     p.add_argument("--nas-base", default=r"\\NAS1069D9\AMPrintData", help="NAS base")
     p.add_argument("--nas-fallback", default=r"C:\Users\JCox\Desktop\MOVE TO NETWORK DRIVE", help="NAS fallback")
-    p.add_argument("--year", default=datetime.now().strftime("%Y"), help="Year for NAS path (YYYY)")
+    p.add_argument("--year", help="Job year accepted for compatibility. NAS delivery uses the current calendar year.")
     args = p.parse_args(argv)
 
     if not re.fullmatch(r"\d{5}", args.job.strip()):

@@ -20,7 +20,7 @@ def parse_mode():
     p.add_argument("--mode", choices=["prearchive","archive"], default="prearchive")
     return p.parse_args()
 
-def get_base_paths(year: str) -> Dict[str, str]:
+def get_base_paths() -> Dict[str, str]:
     """Get all required file paths based on correct directory structure."""
     # Script is in C:\\Goji\\scripts\\TRACHMAR\\HEALTHY BEGINNINGS\\02 FINAL PROCESS.py
     # Base directory should be C:\\Goji\\AUTOMATION\\TRACHMAR\\HEALTHY BEGINNINGS
@@ -28,6 +28,7 @@ def get_base_paths(year: str) -> Dict[str, str]:
     # Go up to C:\\Goji\\scripts, then navigate to C:\\Goji\\AUTOMATION\\TRACHMAR\\HEALTHY BEGINNINGS
     goji_root = script_path.parents[3]  # Gets us to C:\\Goji
     base_dir = goji_root / "AUTOMATION" / "TRACHMAR" / "HEALTHY BEGINNINGS"
+    production_year = datetime.date.today().year
     
     print(f"[DEBUG] script_path: {script_path}")
     print(f"[DEBUG] goji_root: {goji_root}")
@@ -41,7 +42,7 @@ def get_base_paths(year: str) -> Dict[str, str]:
         'archive_dir': str(base_dir / "ARCHIVE"),
         'base_dir': str(base_dir),
         'tmhb_code_list': str(base_dir / "DATA" / "OUTPUT" / "TMHB14 CODE LIST.csv"),
-        'network_base': f"\\\\NAS1069D9\\AMPrintData\\{year}_SrcFiles\\T\\Trachmar"
+        'network_base': f"\\\\NAS1069D9\\AMPrintData\\{production_year}_SrcFiles\\T\\Trachmar"
     }
     
     # Verify the paths exist
@@ -620,12 +621,12 @@ def zip_data_folders(paths: Dict[str, str], job_number: str) -> bool:
 
 if __name__ == "__main__":
     args = parse_mode()
-    job_number, year = args.job_number, args.year
+    job_number = args.job_number
     mode = args.mode
     
     try:
         print("INFO: FINAL PROCESS script started")
-        paths = get_base_paths(year)
+        paths = get_base_paths()
         
         if mode == "prearchive":
             print("INFO: Running HEALTHY BEGINNINGS prearchive phase")

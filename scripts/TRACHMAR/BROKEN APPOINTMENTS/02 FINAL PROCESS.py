@@ -23,10 +23,11 @@ from pathlib import Path
 # =========================
 # Paths & Logging
 # =========================
-def get_paths(year: str):
+def get_paths():
     here = Path(__file__).resolve()
     goji_root = here.parents[3]  # C:\Goji
     base = goji_root / "AUTOMATION" / "TRACHMAR" / "BROKEN APPOINTMENTS"
+    production_year = datetime.date.today().year
     return {
         "base_dir": base,
         "input_csv": base / "DATA" / "INPUT" / "INPUT.csv",
@@ -37,7 +38,7 @@ def get_paths(year: str):
         "logs_dir": base / "LOGS",
         "fallback_dir": base / "FALLBACK_TO_NETWORK",
         "tmba_code_list": base / "DATA" / "OUTPUT" / "TMBA14 CODE LIST.csv",
-        "network_base": Path(rf"\\NAS1069D9\AMPrintData\{year}_SrcFiles\T\Trachmar"),
+        "network_base": Path(rf"\\NAS1069D9\AMPrintData\{production_year}_SrcFiles\T\Trachmar"),
     }
 
 def setup_logging(logs_dir: Path):
@@ -460,7 +461,7 @@ def zip_data_folders(paths, job: str):
 # =========================
 def main():
     job, year, mode = parse_args()
-    paths = get_paths(year)
+    paths = get_paths()
     log_file = setup_logging(paths["logs_dir"])
 
     try:
