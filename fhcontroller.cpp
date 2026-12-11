@@ -36,23 +36,6 @@
 #include <QJsonObject>
 
 namespace {
-QString normalizeFhVersion(const QString& version)
-{
-    const QString normalized = version.trimmed().toUpper();
-    if (normalized == "R") {
-        return "RESIDENTIAL";
-    }
-    if (normalized == "H") {
-        return "HOSPITALITY";
-    }
-    return normalized;
-}
-
-bool isSupportedFhVersion(const QString& version)
-{
-    return version == "RESIDENTIAL" || version == "HOSPITALITY";
-}
-
 struct FhPostageClassification
 {
     QString mailClass;
@@ -124,11 +107,10 @@ FHController::FHController(QObject *parent)
     , m_versionDetectionRestartPending(false)
     , m_versionDetectionState(VersionDetectionState::NotRun)
     , m_initialProcessingComplete(false)
-    , m_capturingResidentialDataPath(false)
-    , m_residentialDataPathCaptured(false)
-    , m_residentialPopupShown(false)
-    , m_capturedResidentialVersion("")
-    , m_capturedResidentialDataPath("")
+    , m_capturingDataPath(false)
+    , m_dataPathCaptured(false)
+    , m_dataPathPopupShown(false)
+    , m_capturedDataPath("")
     , m_trackerModel(nullptr)
     , m_currentYear("")
     , m_currentMonth("")
@@ -312,7 +294,7 @@ void FHController::connectSignals()
         connect(m_versionDDbox, QOverload<const QString &>::of(&QComboBox::currentTextChanged),
                 this, [this](const QString& version) {
                     if (m_initializing) return;
-                    m_currentVersion = normalizeFhVersion(version);
+                    m_currentVersion = FHDBManager::normalizeVersion(version);
                     if (m_jobDataLocked) {
                         saveJobState();
                     }
@@ -420,7 +402,7 @@ void FHController::setupInitialState()
     if (m_versionDDbox) {
         m_versionDDbox->clear();
         m_versionDDbox->addItem("");  // Blank option
-        m_versionDDbox->addItem("RESIDENTIAL");
+        m_versionDDbox->addItem("BRAND");
         m_versionDDbox->addItem("HOSPITALITY");
         m_versionDDbox->setCurrentIndex(0);
     }
@@ -640,7 +622,7 @@ void FHController::onJobDataLockClicked()
             m_jobDataLockBtn->setChecked(false);
             return;
         }
-        QString selectedVersion = normalizeFhVersion(
+        QString selectedVersion = FHDBManager::normalizeVersion(
             m_versionDDbox ? m_versionDDbox->currentText().trimmed() : m_currentVersion);
         if (selectedVersion.isEmpty()) {
             outputToTerminal("Version must be selected before locking.", Warning);
@@ -778,7 +760,7 @@ void FHController::onRunInitialClicked()
         return;
     }
     if (m_versionDetectionState != VersionDetectionState::Valid
-        || !m_detectedVersions.contains(normalizeFhVersion(m_currentVersion))) {
+        || !m_detectedVersions.contains(FHDBManager::normalizeVersion(m_currentVersion))) {
         outputToTerminal(
             "Cannot run initial script: current source detection is not valid for the selected version.",
             Error);
@@ -841,10 +823,10 @@ void FHController::onSwitchVersionClicked()
         return;
     }
 
-    const QString currentVersion = normalizeFhVersion(
+    const QString currentVersion = FHDBManager::normalizeVersion(
         m_versionDDbox ? m_versionDDbox->currentText().trimmed() : m_currentVersion);
-    if (!isSupportedFhVersion(currentVersion)) {
-        outputToTerminal("Cannot switch FOUR HANDS version: Select RESIDENTIAL or HOSPITALITY first.", Warning);
+    if (!FHDBManager::isSupportedVersion(currentVersion)) {
+        outputToTerminal("Cannot switch FOUR HANDS version: Select BRAND or HOSPITALITY first.", Warning);
         return;
     }
 
@@ -928,7 +910,7 @@ void FHController::executeScript(const QString& scriptName)
         m_initialProcessingComplete = false;
     }
     if (scriptName == "02 FINAL PROCESS") {
-        clearResidentialPopupState();
+        clearDataPathPopupState();
     }
     m_scriptRunning = true;
     updateButtonStates();
@@ -968,7 +950,7 @@ void FHController::executeScript(const QString& scriptName)
         outputToTerminal(QString("Failed to start script: %1").arg(scriptName), Error);
         m_lastExecutedScript.clear();
         m_scriptRunning = false;
-        clearResidentialPopupState();
+        clearDataPathPopupState();
         updateButtonStates();
     }
 }
@@ -989,7 +971,7 @@ void FHController::onScriptFinished(int exitCode, QProcess::ExitStatus exitStatu
         if (finishedScript == "01 INITIAL") {
             m_initialProcessingComplete = false;
         }
-        clearResidentialPopupState();
+        clearDataPathPopupState();
         m_lastExecutedScript.clear();
         updateButtonStates();
         return;
@@ -1019,8 +1001,8 @@ void FHController::onScriptFinished(int exitCode, QProcess::ExitStatus exitStatu
             if (m_trackerModel) {
                 m_trackerModel->select();
             }
-            if (m_residentialDataPathCaptured && !m_residentialPopupShown) {
-                showResidentialDataPathPopup();
+            if (m_dataPathCaptured && !m_dataPathPopupShown) {
+                showDataPathPopup();
             }
         }
     } else {
@@ -1028,7 +1010,7 @@ void FHController::onScriptFinished(int exitCode, QProcess::ExitStatus exitStatu
         if (finishedScript == "01 INITIAL") {
             m_initialProcessingComplete = false;
         }
-        clearResidentialPopupState();
+        clearDataPathPopupState();
     }
 
     m_lastExecutedScript.clear();
@@ -1038,31 +1020,26 @@ void FHController::onScriptFinished(int exitCode, QProcess::ExitStatus exitStatu
 void FHController::parseScriptOutput(const QString& output)
 {
     const QString line = output.trimmed();
-    if (line == "=== FH_RESIDENTIAL_DATA_PATH ===") {
-        m_capturingResidentialDataPath = true;
-        m_capturedResidentialVersion.clear();
-        m_capturedResidentialDataPath.clear();
-        m_residentialDataPathCaptured = false;
+    if (line == "=== FH_DATA_PATH ===") {
+        m_capturingDataPath = true;
+        m_capturedDataPath.clear();
+        m_dataPathCaptured = false;
         return;
     }
 
-    if (line == "=== END_FH_RESIDENTIAL_DATA_PATH ===") {
-        m_capturingResidentialDataPath = false;
-        if (m_capturedResidentialVersion == "RESIDENTIAL" && !m_capturedResidentialDataPath.trimmed().isEmpty()) {
-            m_residentialDataPathCaptured = true;
-            outputToTerminal("Captured FOUR HANDS Residential DATA path: " + m_capturedResidentialDataPath, Success);
+    if (line == "=== END_FH_DATA_PATH ===") {
+        m_capturingDataPath = false;
+        if (!m_capturedDataPath.trimmed().isEmpty()) {
+            m_dataPathCaptured = true;
+            outputToTerminal("Captured FOUR HANDS DATA path: " + m_capturedDataPath, Success);
         } else {
-            clearResidentialPopupState();
+            clearDataPathPopupState();
         }
         return;
     }
 
-    if (m_capturingResidentialDataPath) {
-        if (m_capturedResidentialVersion.isEmpty()) {
-            m_capturedResidentialVersion = line.toUpper();
-        } else if (m_capturedResidentialDataPath.isEmpty()) {
-            m_capturedResidentialDataPath = line;
-        }
+    if (m_capturingDataPath && m_capturedDataPath.isEmpty()) {
+        m_capturedDataPath = line;
     }
 }
 
@@ -1080,37 +1057,36 @@ void FHController::updateLockStates()
     }
 }
 
-void FHController::clearResidentialPopupState()
+void FHController::clearDataPathPopupState()
 {
-    m_capturingResidentialDataPath = false;
-    m_residentialDataPathCaptured = false;
-    m_residentialPopupShown = false;
-    m_capturedResidentialVersion.clear();
-    m_capturedResidentialDataPath.clear();
+    m_capturingDataPath = false;
+    m_dataPathCaptured = false;
+    m_dataPathPopupShown = false;
+    m_capturedDataPath.clear();
 }
 
-void FHController::showResidentialDataPathPopup()
+void FHController::showDataPathPopup()
 {
-    const QString path = m_capturedResidentialDataPath.trimmed();
-    if (path.isEmpty() || m_residentialPopupShown) {
+    const QString path = m_capturedDataPath.trimmed();
+    if (path.isEmpty() || m_dataPathPopupShown) {
         return;
     }
 
-    m_residentialPopupShown = true;
-    PathCopyDialog dialog("FOUR HANDS Residential DATA Path", path);
+    m_dataPathPopupShown = true;
+    PathCopyDialog dialog("FOUR HANDS DATA Path", path);
     dialog.exec();
 }
 
 void FHController::updateButtonStates()
 {
     bool jobFieldsEnabled = !m_jobDataLocked && !m_scriptRunning;
-    const QString selectedVersion = normalizeFhVersion(
+    const QString selectedVersion = FHDBManager::normalizeVersion(
         m_versionDDbox ? m_versionDDbox->currentText() : m_currentVersion);
     const bool detectionValid =
         m_versionDetectionState == VersionDetectionState::Valid
         && !m_versionDetectionRunning;
     const bool selectedVersionValid =
-        isSupportedFhVersion(selectedVersion)
+        FHDBManager::isSupportedVersion(selectedVersion)
         && m_detectedVersions.contains(selectedVersion);
     const bool canLock = detectionValid
         && selectedVersionValid
@@ -1333,8 +1309,8 @@ bool FHController::validateScriptExecution(const QString& scriptName) const
 
 bool FHController::isVersionPresentInManifest(const QString& version, QString& errorMessage) const
 {
-    const QString normalizedVersion = normalizeFhVersion(version);
-    if (!isSupportedFhVersion(normalizedVersion)) {
+    const QString normalizedVersion = FHDBManager::normalizeVersion(version);
+    if (!FHDBManager::isSupportedVersion(normalizedVersion)) {
         errorMessage = QString("Unsupported FOUR HANDS version: %1").arg(version);
         return false;
     }
@@ -1358,7 +1334,7 @@ bool FHController::isVersionPresentInManifest(const QString& version, QString& e
 
     const QJsonArray versionsPresent = document.object().value(QStringLiteral("versions_present")).toArray();
     for (const QJsonValue& value : versionsPresent) {
-        if (normalizeFhVersion(value.toString()) == normalizedVersion) {
+        if (FHDBManager::normalizeVersion(value.toString()) == normalizedVersion) {
             return true;
         }
     }
@@ -1369,7 +1345,7 @@ bool FHController::isVersionPresentInManifest(const QString& version, QString& e
 
 bool FHController::isVersionCompleteInManifest(const QString& version, QString& errorMessage) const
 {
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = FHDBManager::normalizeVersion(version);
     if (!isVersionPresentInManifest(normalizedVersion, errorMessage)) {
         return false;
     }
@@ -1389,7 +1365,7 @@ bool FHController::isVersionCompleteInManifest(const QString& version, QString& 
 
     const QJsonArray versionsComplete = document.object().value(QStringLiteral("versions_complete")).toArray();
     for (const QJsonValue& value : versionsComplete) {
-        if (normalizeFhVersion(value.toString()) == normalizedVersion) {
+        if (FHDBManager::normalizeVersion(value.toString()) == normalizedVersion) {
             return true;
         }
     }
@@ -1400,12 +1376,12 @@ bool FHController::isVersionCompleteInManifest(const QString& version, QString& 
 
 QString FHController::otherFhVersion(const QString& version) const
 {
-    const QString normalizedVersion = normalizeFhVersion(version);
-    if (normalizedVersion == "RESIDENTIAL") {
+    const QString normalizedVersion = FHDBManager::normalizeVersion(version);
+    if (normalizedVersion == "BRAND") {
         return "HOSPITALITY";
     }
     if (normalizedVersion == "HOSPITALITY") {
-        return "RESIDENTIAL";
+        return "BRAND";
     }
     return QString();
 }
@@ -1455,8 +1431,8 @@ bool FHController::validateInitialProcessingResult(QString& errorMessage,
     QStringList versions;
     const QJsonArray versionValues = manifest.value(QStringLiteral("versions_present")).toArray();
     for (const QJsonValue& value : versionValues) {
-        const QString version = normalizeFhVersion(value.toString());
-        if (!isSupportedFhVersion(version)) {
+        const QString version = FHDBManager::normalizeVersion(value.toString());
+        if (!FHDBManager::isSupportedVersion(version)) {
             errorMessage = QString("Manifest contains unsupported version '%1'.").arg(value.toString());
             return false;
         }
@@ -1481,8 +1457,8 @@ bool FHController::validateInitialProcessingResult(QString& errorMessage,
         return false;
     }
 
-    const QString selectedVersion = normalizeFhVersion(m_currentVersion);
-    if (isSupportedFhVersion(selectedVersion) && !versions.contains(selectedVersion)) {
+    const QString selectedVersion = FHDBManager::normalizeVersion(m_currentVersion);
+    if (FHDBManager::isSupportedVersion(selectedVersion) && !versions.contains(selectedVersion)) {
         errorMessage = QString("Selected version %1 is not present in the generated manifest.")
                            .arg(selectedVersion);
         return false;
@@ -1540,12 +1516,12 @@ bool FHController::loadJob(const QString& jobNumber, const QString& dropNumber,
     QString normalizedDropNumber = dropNumber.trimmed();
     const QString normalizedYear = year.trimmed();
     const QString normalizedMonth = month.trimmed();
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = FHDBManager::normalizeVersion(version);
     if (normalizedDropNumber.isEmpty()) {
         normalizedDropNumber = "1";
     }
-    if (!isSupportedFhVersion(normalizedVersion)) {
-        outputToTerminal(QString("Cannot load FOUR HANDS job %1: version must be RESIDENTIAL or HOSPITALITY.")
+    if (!FHDBManager::isSupportedVersion(normalizedVersion)) {
+        outputToTerminal(QString("Cannot load FOUR HANDS job %1: version must be BRAND or HOSPITALITY.")
                              .arg(normalizedJobNumber),
                          Warning);
         return false;
@@ -2105,13 +2081,13 @@ bool FHController::moveFilesToHomeFolder()
         return false;
     }
 
-    // FOUR HANDS jobs use split RESIDENTIAL/HOSPITALITY folder layouts.
+    // FOUR HANDS jobs use split BRAND/HOSPITALITY folder layouts.
     // Archive both versions so job state survives restarts even if user switches versions.
     struct FolderPair { QString src; QString dst; QString label; };
     const QList<FolderPair> folders = {
         { m_fileManager->getOriginalPath(), jobBase + "/ORIGINAL",                 "ORIGINAL" },
-        { m_fileManager->getBasePath() + "/RESIDENTIAL/INPUT",  jobBase + "/RESIDENTIAL/INPUT",  "RESIDENTIAL/INPUT" },
-        { m_fileManager->getBasePath() + "/RESIDENTIAL/OUTPUT", jobBase + "/RESIDENTIAL/OUTPUT", "RESIDENTIAL/OUTPUT" },
+        { m_fileManager->getBasePath() + "/BRAND/INPUT",  jobBase + "/BRAND/INPUT",  "BRAND/INPUT" },
+        { m_fileManager->getBasePath() + "/BRAND/OUTPUT", jobBase + "/BRAND/OUTPUT", "BRAND/OUTPUT" },
         { m_fileManager->getBasePath() + "/HOSPITALITY/INPUT",  jobBase + "/HOSPITALITY/INPUT",  "HOSPITALITY/INPUT" },
         { m_fileManager->getBasePath() + "/HOSPITALITY/OUTPUT", jobBase + "/HOSPITALITY/OUTPUT", "HOSPITALITY/OUTPUT" }
     };
@@ -2171,13 +2147,20 @@ bool FHController::copyFilesFromHomeFolder()
         return false;
     }
 
-    // FOUR HANDS jobs use split RESIDENTIAL/HOSPITALITY folder layouts.
-    // Restore both versions so job state is complete after restart.
+    // FOUR HANDS jobs use split BRAND/HOSPITALITY folder layouts.
+    // Archived Residential files can still be restored without renaming the archive.
+    auto brandArchivePath = [&jobBase](const QString& folder) {
+        const QString brandPath = jobBase + "/BRAND/" + folder;
+        if (!QDir(brandPath).entryList(QDir::Files).isEmpty()) {
+            return brandPath;
+        }
+        return jobBase + "/RESIDENTIAL/" + folder;
+    };
     struct FolderPair { QString src; QString dst; QString label; };
     const QList<FolderPair> folders = {
         { jobBase + "/ORIGINAL",                 m_fileManager->getOriginalPath(), "ORIGINAL" },
-        { jobBase + "/RESIDENTIAL/INPUT",  m_fileManager->getBasePath() + "/RESIDENTIAL/INPUT",  "RESIDENTIAL/INPUT" },
-        { jobBase + "/RESIDENTIAL/OUTPUT", m_fileManager->getBasePath() + "/RESIDENTIAL/OUTPUT", "RESIDENTIAL/OUTPUT" },
+        { brandArchivePath("INPUT"), m_fileManager->getBasePath() + "/BRAND/INPUT",  "BRAND/INPUT" },
+        { brandArchivePath("OUTPUT"), m_fileManager->getBasePath() + "/BRAND/OUTPUT", "BRAND/OUTPUT" },
         { jobBase + "/HOSPITALITY/INPUT",  m_fileManager->getBasePath() + "/HOSPITALITY/INPUT",  "HOSPITALITY/INPUT" },
         { jobBase + "/HOSPITALITY/OUTPUT", m_fileManager->getBasePath() + "/HOSPITALITY/OUTPUT", "HOSPITALITY/OUTPUT" }
     };
@@ -2435,8 +2418,8 @@ bool FHController::parseVersionDetectionResult(QStringList& versions, QStringLis
 
     const QJsonArray detected = result.value(QStringLiteral("versions")).toArray();
     for (const QJsonValue& value : detected) {
-        const QString version = normalizeFhVersion(value.toString());
-        if (!isSupportedFhVersion(version)) {
+        const QString version = FHDBManager::normalizeVersion(value.toString());
+        if (!FHDBManager::isSupportedVersion(version)) {
             errorMessage = QString("Detection script reported unsupported version '%1'.").arg(value.toString());
             return false;
         }
@@ -2456,9 +2439,9 @@ bool FHController::parseVersionDetectionResult(QStringList& versions, QStringLis
         const QString name = source.value(QStringLiteral("name")).toString().trimmed();
         const QString sheet = source.value(QStringLiteral("sheet")).toString().trimmed();
         const QString format = source.value(QStringLiteral("format")).toString().trimmed();
-        const QString version = normalizeFhVersion(
+        const QString version = FHDBManager::normalizeVersion(
             source.value(QStringLiteral("version")).toString());
-        if (name.isEmpty() || !isSupportedFhVersion(version)) {
+        if (name.isEmpty() || !FHDBManager::isSupportedVersion(version)) {
             errorMessage = "Detection script reported an incomplete source summary.";
             return false;
         }
@@ -2602,10 +2585,10 @@ void FHController::onVersionDetectionFinished(int exitCode, QProcess::ExitStatus
         return;
     }
 
-    const bool hasResidential = versions.contains(QStringLiteral("RESIDENTIAL"));
+    const bool hasBrand = versions.contains(QStringLiteral("BRAND"));
     const bool hasHospitality = versions.contains(QStringLiteral("HOSPITALITY"));
 
-    if (!hasResidential && !hasHospitality) {
+    if (!hasBrand && !hasHospitality) {
         m_versionDetectionState = VersionDetectionState::Error;
         m_detectedVersions.clear();
         m_initialProcessingComplete = false;
@@ -2619,10 +2602,10 @@ void FHController::onVersionDetectionFinished(int exitCode, QProcess::ExitStatus
     m_detectedVersions = versions;
     m_initialProcessingComplete = false;
 
-    if (hasResidential && hasHospitality) {
+    if (hasBrand && hasHospitality) {
         clearDetectedVersionSelection();
         updateButtonStates();
-        outputToTerminal("Both RESIDENTIAL and HOSPITALITY input data were detected. Select the version to process manually.", Warning);
+        outputToTerminal("Both BRAND and HOSPITALITY input data were detected. Select the version to process manually.", Warning);
         return;
     }
 
@@ -2632,7 +2615,7 @@ void FHController::onVersionDetectionFinished(int exitCode, QProcess::ExitStatus
         return;
     }
 
-    const QString detectedVersion = hasResidential ? QStringLiteral("RESIDENTIAL") : QStringLiteral("HOSPITALITY");
+    const QString detectedVersion = hasBrand ? QStringLiteral("BRAND") : QStringLiteral("HOSPITALITY");
     if (!m_versionDDbox) {
         m_versionDetectionState = VersionDetectionState::Error;
         m_detectedVersions.clear();

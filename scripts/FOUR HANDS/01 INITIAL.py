@@ -23,10 +23,10 @@ BASE_DIR = Path(r"C:\Goji\AUTOMATION\FOUR HANDS")
 SOURCE_DIR = BASE_DIR / "ORIGINAL"
 MANIFEST_FILE = BASE_DIR / ".goji_fourhands_state.json"
 
-RES_INPUT_DIR = BASE_DIR / "RESIDENTIAL" / "INPUT"
+BRAND_INPUT_DIR = BASE_DIR / "BRAND" / "INPUT"
 HOSP_INPUT_DIR = BASE_DIR / "HOSPITALITY" / "INPUT"
 
-RES_OUTPUT_FILE = RES_INPUT_DIR / "INPUT.csv"
+BRAND_OUTPUT_FILE = BRAND_INPUT_DIR / "INPUT.csv"
 HOSP_OUTPUT_FILE = HOSP_INPUT_DIR / "INPUT.csv"
 
 DETECTION_MODE = "--detect-versions"
@@ -34,13 +34,14 @@ DETECTION_SOURCE_OPTION = "--source-dir"
 DETECTION_BEGIN_MARKER = "=== FH_VERSION_DETECTION_BEGIN ==="
 DETECTION_END_MARKER = "=== FH_VERSION_DETECTION_END ==="
 
-SHEET_RESIDENTIAL = "Residential"
+SHEET_BRAND = "Brand"
+SHEET_LEGACY_BRAND = "Residential"
 SHEET_COMMERCIAL = "Commercial"
 SHEET_NEW_ADDRESSES = "New Addresses"
 
-VERSION_RESIDENTIAL = "RESIDENTIAL"
+VERSION_BRAND = "BRAND"
 VERSION_HOSPITALITY = "HOSPITALITY"
-VERSION_ORDER = [VERSION_RESIDENTIAL, VERSION_HOSPITALITY]
+VERSION_ORDER = [VERSION_BRAND, VERSION_HOSPITALITY]
 SUPPORTED_SOURCE_EXTENSIONS = {".xlsx", ".xls", ".csv"}
 SUPPORTED_RAW_EXTENSIONS = SUPPORTED_SOURCE_EXTENSIONS | {".zip"}
 MAX_REPORTED_ZIP_WARNINGS = 10
@@ -52,7 +53,7 @@ STANDALONE_HOSPITALITY_RE = re.compile(
     r"^hospitality customer look books?\b",
     re.IGNORECASE,
 )
-RESIDENTIAL_SIGNAL_RE = re.compile(
+BRAND_SIGNAL_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:residential|brand)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
@@ -635,9 +636,9 @@ def _signals_from_text(text, label):
     text = _stringify_value(text)
     if not text:
         return signals, evidence
-    if RESIDENTIAL_SIGNAL_RE.search(text):
-        signals.add(VERSION_RESIDENTIAL)
-        evidence.append(f"{label} indicates Residential/Brand")
+    if BRAND_SIGNAL_RE.search(text):
+        signals.add(VERSION_BRAND)
+        evidence.append(f"{label} indicates Brand")
     if HOSPITALITY_SIGNAL_RE.search(text):
         signals.add(VERSION_HOSPITALITY)
         evidence.append(f"{label} indicates Hospitality/Commercial")
@@ -646,7 +647,7 @@ def _signals_from_text(text, label):
 
 def _segment_signal_summary(df):
     counts = {
-        VERSION_RESIDENTIAL: 0,
+        VERSION_BRAND: 0,
         VERSION_HOSPITALITY: 0,
     }
     ambiguous_rows = 0
@@ -671,7 +672,7 @@ def _segment_signal_summary(df):
 
     evidence = (
         "segment row signals: "
-        f"{counts[VERSION_RESIDENTIAL]} Residential, "
+        f"{counts[VERSION_BRAND]} Brand, "
         f"{counts[VERSION_HOSPITALITY]} Hospitality, "
         f"{neutral_rows} neutral, {ambiguous_rows} ambiguous"
     )
@@ -688,9 +689,9 @@ def _single_signal_or_error(signals, provenance, description):
 
 
 def _other_version(version):
-    if version == VERSION_RESIDENTIAL:
+    if version == VERSION_BRAND:
         return VERSION_HOSPITALITY
-    return VERSION_RESIDENTIAL
+    return VERSION_BRAND
 
 
 def _resolve_authoritative_version(
@@ -823,24 +824,24 @@ def _resolve_table_version(source, sheet_name, df, metadata, expected_version=""
             tuple(warnings),
         )
 
-    residential_rows = segment_counts[VERSION_RESIDENTIAL]
+    brand_rows = segment_counts[VERSION_BRAND]
     hospitality_rows = segment_counts[VERSION_HOSPITALITY]
-    if residential_rows == hospitality_rows:
-        if residential_rows:
+    if brand_rows == hospitality_rows:
+        if brand_rows:
             raise ValueError(
                 f"Conflicting Primary/Secondary Segment signals in FOUR HANDS source "
-                f"'{provenance}' / '{sheet_name}': {residential_rows} Residential "
+                f"'{provenance}' / '{sheet_name}': {brand_rows} Brand "
                 f"and {hospitality_rows} Hospitality row(s)."
             )
         raise ValueError(
             f"Unable to classify FOUR HANDS source '{provenance}' / '{sheet_name}' "
-            "as RESIDENTIAL or HOSPITALITY. No unambiguous version signal was found "
+            "as BRAND or HOSPITALITY. No unambiguous version signal was found "
             "in the worksheet name, filename, report preamble, or segment data."
         )
 
     resolved_version = (
-        VERSION_RESIDENTIAL
-        if residential_rows > hospitality_rows
+        VERSION_BRAND
+        if brand_rows > hospitality_rows
         else VERSION_HOSPITALITY
     )
     warnings = _resolve_authoritative_version(
@@ -907,7 +908,7 @@ def _log_source_report(report, verbose):
 
 
 def classify_workbook(source, verbose=True, warnings=None):
-    residential_dfs = []
+    brand_dfs = []
     hospitality_dfs = []
     reports = []
     warnings = warnings if warnings is not None else []
@@ -928,7 +929,8 @@ def classify_workbook(source, verbose=True, warnings=None):
             )
 
         desired_mappings = [
-            (SHEET_RESIDENTIAL, VERSION_RESIDENTIAL),
+            (SHEET_BRAND, VERSION_BRAND),
+            (SHEET_LEGACY_BRAND, VERSION_BRAND),
             (SHEET_COMMERCIAL, VERSION_HOSPITALITY),
             (SHEET_NEW_ADDRESSES, VERSION_HOSPITALITY),
         ]
@@ -971,8 +973,8 @@ def classify_workbook(source, verbose=True, warnings=None):
                 )
                 for warning in classification_warnings:
                     _record_resolution_warning(warning, warnings, verbose)
-                if version == VERSION_RESIDENTIAL:
-                    residential_dfs.append(df)
+                if version == VERSION_BRAND:
+                    brand_dfs.append(df)
                 else:
                     hospitality_dfs.append(df)
                 report = _build_source_report(
@@ -991,7 +993,7 @@ def classify_workbook(source, verbose=True, warnings=None):
                     f"No valid customer rows were found in recognized FOUR HANDS "
                     f"worksheets in '{provenance}'."
                 )
-            return residential_dfs, hospitality_dfs, reports
+            return brand_dfs, hospitality_dfs, reports
 
         if not eligible_names:
             raise ValueError(
@@ -1032,8 +1034,8 @@ def classify_workbook(source, verbose=True, warnings=None):
             )
             for warning in classification_warnings:
                 _record_resolution_warning(warning, warnings, verbose)
-            if version == VERSION_RESIDENTIAL:
-                residential_dfs.append(df)
+            if version == VERSION_BRAND:
+                brand_dfs.append(df)
             else:
                 hospitality_dfs.append(df)
             report = _build_source_report(
@@ -1047,7 +1049,7 @@ def classify_workbook(source, verbose=True, warnings=None):
             )
             reports.append(report)
             _log_source_report(report, verbose)
-        return residential_dfs, hospitality_dfs, reports
+        return brand_dfs, hospitality_dfs, reports
     finally:
         workbook.close()
 
@@ -1095,7 +1097,7 @@ def classify_csv_source(source, verbose=True, warnings=None):
         evidence,
     )
     _log_source_report(report, verbose)
-    if version == VERSION_RESIDENTIAL:
+    if version == VERSION_BRAND:
         return [df], [], [report]
     return [], [df], [report]
 
@@ -1329,27 +1331,27 @@ def validate_unique_source_hashes(sources):
 
 
 def classify_sources(sources, verbose=True, warnings=None):
-    residential_dfs = []
+    brand_dfs = []
     hospitality_dfs = []
     reports = []
     warnings = warnings if warnings is not None else []
     for source in sorted(sources, key=lambda item: item.sort_key):
         if source.extension == ".csv":
-            file_residential, file_hospitality, file_reports = classify_csv_source(
+            file_brand, file_hospitality, file_reports = classify_csv_source(
                 source,
                 verbose=verbose,
                 warnings=warnings,
             )
         else:
-            file_residential, file_hospitality, file_reports = classify_workbook(
+            file_brand, file_hospitality, file_reports = classify_workbook(
                 source,
                 verbose=verbose,
                 warnings=warnings,
             )
-        residential_dfs.extend(file_residential)
+        brand_dfs.extend(file_brand)
         hospitality_dfs.extend(file_hospitality)
         reports.extend(file_reports)
-    return residential_dfs, hospitality_dfs, reports
+    return brand_dfs, hospitality_dfs, reports
 
 
 def classify_source_directory(source_dir, verbose=True, warnings=None):
@@ -1366,19 +1368,19 @@ def classify_source_directory(source_dir, verbose=True, warnings=None):
                 f"No supported FOUR HANDS customer-data sources were resolved from: {source_dir}"
             )
         validate_unique_source_hashes(resolved_sources)
-        residential_dfs, hospitality_dfs, reports = classify_sources(
+        brand_dfs, hospitality_dfs, reports = classify_sources(
             resolved_sources,
             verbose=verbose,
             warnings=warnings,
         )
         provenances = [source.provenance for source in resolved_sources]
-    return provenances, residential_dfs, hospitality_dfs, reports
+    return provenances, brand_dfs, hospitality_dfs, reports
 
 
-def detected_versions(residential_dfs, hospitality_dfs):
+def detected_versions(brand_dfs, hospitality_dfs):
     versions = []
-    if residential_dfs:
-        versions.append(VERSION_RESIDENTIAL)
+    if brand_dfs:
+        versions.append(VERSION_BRAND)
     if hospitality_dfs:
         versions.append(VERSION_HOSPITALITY)
     return versions
@@ -1423,12 +1425,12 @@ def run_detection_only(args):
     warnings = []
     try:
         source_dir = detection_source_from_args(args)
-        _, residential_dfs, hospitality_dfs, source_reports = classify_source_directory(
+        _, brand_dfs, hospitality_dfs, source_reports = classify_source_directory(
             source_dir,
             verbose=False,
             warnings=warnings,
         )
-        versions = detected_versions(residential_dfs, hospitality_dfs)
+        versions = detected_versions(brand_dfs, hospitality_dfs)
         if not versions:
             raise ValueError(
                 "No supported non-empty FOUR HANDS version data was detected."
@@ -1469,9 +1471,9 @@ def _warn_customer_number_duplicates(df, version):
     )
 
 
-def build_combined_outputs(residential_dfs, hospitality_dfs):
+def build_combined_outputs(brand_dfs, hospitality_dfs):
     buckets = {
-        VERSION_RESIDENTIAL: residential_dfs,
+        VERSION_BRAND: brand_dfs,
         VERSION_HOSPITALITY: hospitality_dfs,
     }
     combined_outputs = {}
@@ -1560,12 +1562,12 @@ def _stage_manifest(manifest, manifest_path):
 def commit_generated_state(
     combined_outputs,
     manifest,
-    res_output_file=RES_OUTPUT_FILE,
+    brand_output_file=BRAND_OUTPUT_FILE,
     hosp_output_file=HOSP_OUTPUT_FILE,
     manifest_file=MANIFEST_FILE,
 ):
     output_paths = {
-        VERSION_RESIDENTIAL: Path(res_output_file),
+        VERSION_BRAND: Path(brand_output_file),
         VERSION_HOSPITALITY: Path(hosp_output_file),
     }
     staged_outputs = {}
@@ -1602,12 +1604,12 @@ def commit_generated_state(
 
 def process_initial(
     source_dir=SOURCE_DIR,
-    res_output_file=RES_OUTPUT_FILE,
+    brand_output_file=BRAND_OUTPUT_FILE,
     hosp_output_file=HOSP_OUTPUT_FILE,
     manifest_file=MANIFEST_FILE,
 ):
     print("=== READING FILES ===")
-    resolved_sources, residential_dfs, hospitality_dfs, source_reports = classify_source_directory(
+    resolved_sources, brand_dfs, hospitality_dfs, source_reports = classify_source_directory(
         source_dir,
         verbose=True,
     )
@@ -1616,7 +1618,7 @@ def process_initial(
 
     print("=== MERGING FILES ===")
     combined_outputs = build_combined_outputs(
-        residential_dfs,
+        brand_dfs,
         hospitality_dfs,
     )
     versions_present = [
@@ -1625,7 +1627,7 @@ def process_initial(
     if not versions_present:
         raise ValueError(
             "No supported non-empty FOUR HANDS version data was generated. "
-            "Expected eligible Residential, Commercial, New Addresses, or an "
+            "Expected eligible Brand, Commercial, New Addresses, or an "
             "approved standalone Hospitality workbook."
         )
 
@@ -1634,7 +1636,7 @@ def process_initial(
     commit_generated_state(
         combined_outputs,
         manifest,
-        res_output_file=res_output_file,
+        brand_output_file=brand_output_file,
         hosp_output_file=hosp_output_file,
         manifest_file=manifest_file,
     )

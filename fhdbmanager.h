@@ -22,6 +22,8 @@ public:
     * @return Pointer to the singleton instance
     */
     static FHDBManager* instance();
+    static QString normalizeVersion(const QString& version);
+    static bool isSupportedVersion(const QString& version);
 
     /**
     * @brief Initialize database tables for FOUR HANDS
@@ -46,7 +48,7 @@ public:
      * @param dropNumber Drop number (defaults to "1" when blank)
      * @param year Year (YYYY format)
      * @param month Month (MM format)
-     * @param version Version key (e.g., RESIDENTIAL/HOSPITALITY)
+     * @param version Version key (e.g., BRAND/HOSPITALITY)
      * @return True if load successful
      */
     bool loadJob(const QString& jobNumber, const QString& dropNumber, const QString& year, const QString& month,

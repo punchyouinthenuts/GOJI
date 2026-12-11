@@ -201,11 +201,10 @@ private:
     bool m_initialProcessingComplete;
     QByteArray m_versionDetectionStdout;
     QByteArray m_versionDetectionStderr;
-    bool m_capturingResidentialDataPath;
-    bool m_residentialDataPathCaptured;
-    bool m_residentialPopupShown;
-    QString m_capturedResidentialVersion;
-    QString m_capturedResidentialDataPath;
+    bool m_capturingDataPath;
+    bool m_dataPathCaptured;
+    bool m_dataPathPopupShown;
+    QString m_capturedDataPath;
 
     // Tracker model
     QSqlTableModel* m_trackerModel;
@@ -232,8 +231,8 @@ private:
 
     // Script execution
     void executeScript(const QString& scriptName);
-    void clearResidentialPopupState();
-    void showResidentialDataPathPopup();
+    void clearDataPathPopupState();
+    void showDataPathPopup();
     void startVersionDetection();
     void cancelVersionDetection();
     bool parseVersionDetectionResult(QStringList& versions, QStringList& warnings,

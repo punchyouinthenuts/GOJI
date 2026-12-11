@@ -11,11 +11,34 @@
 FHDBManager* FHDBManager::m_instance = nullptr;
 
 namespace {
-QString normalizeFhVersion(const QString& version)
+QString fhVersionSqlExpr()
+{
+    return QStringLiteral(
+        "CASE "
+        "WHEN version IS NULL OR TRIM(version) = '' THEN '' "
+        "WHEN UPPER(TRIM(version)) IN ('BRAND','B','RESIDENTIAL','R') THEN 'BRAND' "
+        "WHEN UPPER(TRIM(version)) IN ('HOSPITALITY','H') THEN 'HOSPITALITY' "
+        "ELSE UPPER(TRIM(version)) "
+        "END");
+}
+// Reuse the stored key for an existing Brand job so an older Residential
+// history row keeps its original version and no duplicate job is created.
+QString fhStoredVersionSql()
+{
+    return QStringLiteral(
+        "COALESCE((SELECT version FROM fh_jobs WHERE job_number = :job_number "
+        "AND drop_number = :drop_number AND year = :year AND month = :month "
+        "AND %1 = :version "
+        "ORDER BY (version = :version) DESC, updated_at DESC, id DESC LIMIT 1), :version)")
+        .arg(fhVersionSqlExpr());
+}
+} // namespace
+
+QString FHDBManager::normalizeVersion(const QString& version)
 {
     const QString normalized = version.trimmed().toUpper();
-    if (normalized == "R") {
-        return "RESIDENTIAL";
+    if (normalized == "B" || normalized == "R" || normalized == "RESIDENTIAL") {
+        return "BRAND";
     }
     if (normalized == "H") {
         return "HOSPITALITY";
@@ -23,22 +46,10 @@ QString normalizeFhVersion(const QString& version)
     return normalized;
 }
 
-bool isSupportedFhVersion(const QString& version)
+bool FHDBManager::isSupportedVersion(const QString& version)
 {
-    return version == "RESIDENTIAL" || version == "HOSPITALITY";
+    return version == "BRAND" || version == "HOSPITALITY";
 }
-
-QString fhVersionSqlExpr()
-{
-    return QStringLiteral(
-        "CASE "
-        "WHEN version IS NULL OR TRIM(version) = '' THEN '' "
-        "WHEN UPPER(TRIM(version)) IN ('RESIDENTIAL','R') THEN 'RESIDENTIAL' "
-        "WHEN UPPER(TRIM(version)) IN ('HOSPITALITY','H') THEN 'HOSPITALITY' "
-        "ELSE UPPER(TRIM(version)) "
-        "END");
-}
-} // namespace
 
 FHDBManager::FHDBManager(QObject *parent)
     : QObject(parent)
@@ -201,7 +212,8 @@ bool FHDBManager::createTables()
             return false;
         }
         const QString versionExpr = hasVersionColumn
-            ? fhVersionSqlExpr()
+            ? QStringLiteral("CASE WHEN UPPER(TRIM(version)) IN ('RESIDENTIAL','R') "
+                             "THEN version ELSE %1 END").arg(fhVersionSqlExpr())
             : QStringLiteral("''");
         const char* copySql =
             "INSERT INTO fh_jobs_new "
@@ -268,25 +280,25 @@ bool FHDBManager::saveJob(const QString& jobNumber, const QString& dropNumber, c
 
     const QString normalizedJobNumber = jobNumber.trimmed();
     const QString normalizedDropNumber = dropNumber.trimmed().isEmpty() ? "1" : dropNumber.trimmed();
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = normalizeVersion(version);
 
     if (normalizedJobNumber.isEmpty()) {
         Logger::instance().warning("FOUR HANDS saveJob: refusing to save empty job number");
         return false;
     }
-    if (!isSupportedFhVersion(normalizedVersion)) {
-        Logger::instance().warning(QString("FOUR HANDS saveJob: refusing invalid version '%1' (expected RESIDENTIAL/HOSPITALITY)")
+    if (!isSupportedVersion(normalizedVersion)) {
+        Logger::instance().warning(QString("FOUR HANDS saveJob: refusing invalid version '%1' (expected BRAND/HOSPITALITY)")
                                        .arg(version));
         return false;
     }
 
-    // Canonicalize legacy rows (lowercase/spaced/R/H) so UPSERT identity stays consistent.
+    // Keep the existing normalization for Hospitality; Brand preserves historical keys.
     QSqlQuery normalizeQuery(m_dbManager->getDatabase());
     normalizeQuery.prepare(QStringLiteral(
                                "UPDATE fh_jobs SET version = :version "
                                "WHERE job_number = :job_number AND drop_number = :drop_number "
                                "AND year = :year AND month = :month "
-                               "AND %1 = :version "
+                               "AND %1 = :version AND :version = 'HOSPITALITY' "
                                "AND COALESCE(version,'') != :version")
                                .arg(fhVersionSqlExpr()));
     normalizeQuery.bindValue(":version", normalizedVersion);
@@ -301,10 +313,11 @@ bool FHDBManager::saveJob(const QString& jobNumber, const QString& dropNumber, c
     }
 
     QSqlQuery query(m_dbManager->getDatabase());
-    query.prepare("INSERT INTO fh_jobs (job_number, drop_number, year, month, version, created_at, updated_at) "
-                  "VALUES (:job_number, :drop_number, :year, :month, :version, :created_at, :updated_at) "
-                  "ON CONFLICT(job_number, drop_number, year, month, version) DO UPDATE SET "
-                  "updated_at = excluded.updated_at");
+    query.prepare(QStringLiteral(
+        "INSERT INTO fh_jobs (job_number, drop_number, year, month, version, created_at, updated_at) "
+        "VALUES (:job_number, :drop_number, :year, :month, %1, :created_at, :updated_at) "
+        "ON CONFLICT(job_number, drop_number, year, month, version) DO UPDATE SET "
+        "updated_at = excluded.updated_at").arg(fhStoredVersionSql()));
 
     const QString currentTime = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss");
     query.bindValue(":job_number", normalizedJobNumber);
@@ -337,13 +350,13 @@ bool FHDBManager::loadJob(const QString& jobNumber, const QString& dropNumber, c
 
     const QString normalizedJobNumber = jobNumber.trimmed();
     const QString normalizedDropNumber = dropNumber.trimmed().isEmpty() ? "1" : dropNumber.trimmed();
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = normalizeVersion(version);
 
     if (normalizedJobNumber.isEmpty()) {
         Logger::instance().warning("FOUR HANDS loadJob: empty job number");
         return false;
     }
-    if (!isSupportedFhVersion(normalizedVersion)) {
+    if (!isSupportedVersion(normalizedVersion)) {
         Logger::instance().warning(QString("FOUR HANDS loadJob: invalid version '%1' requested").arg(version));
         return false;
     }
@@ -354,7 +367,7 @@ bool FHDBManager::loadJob(const QString& jobNumber, const QString& dropNumber, c
                       "WHERE job_number = :job_number AND drop_number = :drop_number "
                       "AND year = :year AND month = :month "
                       "AND %1 = :version "
-                      "LIMIT 1")
+                      "ORDER BY (version = :version) DESC, updated_at DESC, id DESC LIMIT 1")
                       .arg(fhVersionSqlExpr()));
     query.bindValue(":job_number", normalizedJobNumber);
     query.bindValue(":drop_number", normalizedDropNumber);
@@ -428,9 +441,9 @@ QList<QMap<QString, QString>> FHDBManager::getAllJobs()
         }
         int count = 0;
         while (q.next()) {
-            const QString normalizedVersion = normalizeFhVersion(
+            const QString normalizedVersion = normalizeVersion(
                 q.record().indexOf("version") >= 0 ? q.value("version").toString() : QString());
-            if (!isSupportedFhVersion(normalizedVersion)) {
+            if (!isSupportedVersion(normalizedVersion)) {
                 continue;
             }
 
@@ -441,6 +454,10 @@ QList<QMap<QString, QString>> FHDBManager::getAllJobs()
             job["drop_number"] = q.record().indexOf("drop_number") >= 0
                 ? q.value("drop_number").toString() : "1";
             job["version"] = normalizedVersion;
+            const QString storedVersion = q.value("stored_version").toString().trimmed().toUpper();
+            if (storedVersion == "RESIDENTIAL" || storedVersion == "R") {
+                job["display_version"] = QStringLiteral("RESIDENTIAL");
+            }
             jobs.append(job);
             ++count;
         }
@@ -448,33 +465,34 @@ QList<QMap<QString, QString>> FHDBManager::getAllJobs()
     };
 
     const QString versionExpr = hasVersion ? fhVersionSqlExpr() : "''";
+    const QString storedVersionExpr = hasVersion ? "version" : "''";
 
     QString sqlWithDrop =
-        QStringLiteral("SELECT job_number, year, month, drop_number, %1 AS version "
+        QStringLiteral("SELECT job_number, year, month, drop_number, %1 AS version, %2 AS stored_version "
         "FROM fh_jobs "
         "WHERE job_number != '' "
-        "AND %1 IN ('RESIDENTIAL','HOSPITALITY') "
+        "AND %1 IN ('BRAND','HOSPITALITY') "
         "ORDER BY CAST(year AS INTEGER) DESC, "
         "CAST(month AS INTEGER) DESC, "
         "CAST(drop_number AS INTEGER) DESC, "
-        "CASE %1 WHEN 'RESIDENTIAL' THEN 0 WHEN 'HOSPITALITY' THEN 1 ELSE 2 END ASC, "
+        "CASE %1 WHEN 'BRAND' THEN 0 WHEN 'HOSPITALITY' THEN 1 ELSE 2 END ASC, "
         "CAST(job_number AS INTEGER) DESC, "
         "updated_at DESC, "
         "job_number DESC")
-        .arg(versionExpr);
+        .arg(versionExpr, storedVersionExpr);
 
     QString sqlNoDrop =
-        QStringLiteral("SELECT job_number, year, month, 1 AS drop_number, %1 AS version "
+        QStringLiteral("SELECT job_number, year, month, 1 AS drop_number, %1 AS version, %2 AS stored_version "
         "FROM fh_jobs "
         "WHERE job_number != '' "
-        "AND %1 IN ('RESIDENTIAL','HOSPITALITY') "
+        "AND %1 IN ('BRAND','HOSPITALITY') "
         "ORDER BY CAST(year AS INTEGER) DESC, "
         "CAST(month AS INTEGER) DESC, "
-        "CASE %1 WHEN 'RESIDENTIAL' THEN 0 WHEN 'HOSPITALITY' THEN 1 ELSE 2 END ASC, "
+        "CASE %1 WHEN 'BRAND' THEN 0 WHEN 'HOSPITALITY' THEN 1 ELSE 2 END ASC, "
         "CAST(job_number AS INTEGER) DESC, "
         "updated_at DESC, "
         "job_number DESC")
-        .arg(versionExpr);
+        .arg(versionExpr, storedVersionExpr);
 
     int resultCount = -1;
     if (hasDropNumber) {
@@ -511,11 +529,16 @@ bool FHDBManager::addLogEntry(const QString& jobNumber, const QString& descripti
     // Therefore we match existing rows by (job_number, description) and update the most recent one.
     QSqlQuery query(m_dbManager->getDatabase());
 
-    query.prepare("SELECT id FROM fh_log "
-                  "WHERE job_number = :job_number AND description = :description "
-                  "ORDER BY id DESC LIMIT 1");
+    const QString brandPrefix = QStringLiteral("FOUR HANDS BD");
+    const QString legacyDescription = description.startsWith(brandPrefix)
+        ? QStringLiteral("FOUR HANDS RD") + description.mid(brandPrefix.size())
+        : description;
+    query.prepare("SELECT id, description FROM fh_log "
+                  "WHERE job_number = :job_number AND description IN (:description, :legacy_description) "
+                  "ORDER BY (description = :description) DESC, id DESC LIMIT 1");
     query.bindValue(":job_number", jobNumber);
     query.bindValue(":description", description);
+    query.bindValue(":legacy_description", legacyDescription);
 
     if (!query.exec()) {
         Logger::instance().error("Failed to check existing FOUR HANDS log entry: " + query.lastError().text());
@@ -525,6 +548,7 @@ bool FHDBManager::addLogEntry(const QString& jobNumber, const QString& descripti
     bool success = false;
     if (query.next()) {
         int id = query.value(0).toInt();
+        const QString storedDescription = query.value("description").toString();
         query.prepare("UPDATE fh_log SET "
                       "description = :description, postage = :postage, "
                       "count = :count, per_piece = :per_piece, class = :class, "
@@ -532,7 +556,7 @@ bool FHDBManager::addLogEntry(const QString& jobNumber, const QString& descripti
                       "WHERE id = :id");
 
         query.bindValue(":id", id);
-        query.bindValue(":description", description);
+        query.bindValue(":description", storedDescription);
         query.bindValue(":postage", postage);
         query.bindValue(":count", count);
         query.bindValue(":per_piece", perPiece);
@@ -718,25 +742,25 @@ bool FHDBManager::saveJobState(const QString& jobNumber, const QString& dropNumb
 
     const QString normalizedJobNumber = jobNumber.trimmed();
     const QString normalizedDropNumber = dropNumber.trimmed().isEmpty() ? "1" : dropNumber.trimmed();
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = normalizeVersion(version);
 
     // Prevent phantom rows (no job_number = '').
     if (normalizedJobNumber.isEmpty()) {
         Logger::instance().warning("FOUR HANDS saveJobState: refusing to save state for empty job number");
         return false;
     }
-    if (!isSupportedFhVersion(normalizedVersion)) {
+    if (!isSupportedVersion(normalizedVersion)) {
         Logger::instance().warning(QString("FOUR HANDS saveJobState: refusing invalid version '%1'").arg(version));
         return false;
     }
 
-    // Canonicalize legacy rows (lowercase/spaced/R/H) so UPSERT identity stays consistent.
+    // Keep the existing normalization for Hospitality; Brand preserves historical keys.
     QSqlQuery normalizeQuery(m_dbManager->getDatabase());
     normalizeQuery.prepare(QStringLiteral(
                                "UPDATE fh_jobs SET version = :version "
                                "WHERE job_number = :job_number AND drop_number = :drop_number "
                                "AND year = :year AND month = :month "
-                               "AND %1 = :version "
+                               "AND %1 = :version AND :version = 'HOSPITALITY' "
                                "AND COALESCE(version,'') != :version")
                                .arg(fhVersionSqlExpr()));
     normalizeQuery.bindValue(":version", normalizedVersion);
@@ -753,14 +777,14 @@ bool FHDBManager::saveJobState(const QString& jobNumber, const QString& dropNumb
     const QString currentTime = QDateTime::currentDateTime().toString("yyyy-MM-dd hh:mm:ss");
 
     QSqlQuery query(m_dbManager->getDatabase());
-    query.prepare("INSERT INTO fh_jobs ("
+    query.prepare(QStringLiteral("INSERT INTO fh_jobs ("
                   "job_number, drop_number, year, month, "
                   "html_display_state, job_data_locked, postage_data_locked, "
                   "postage, count, last_executed_script, version, created_at, updated_at"
                   ") VALUES ("
                   ":job_number, :drop_number, :year, :month, "
                   ":html_display_state, :job_data_locked, :postage_data_locked, "
-                  ":postage, :count, :last_executed_script, :version, :created_at, :updated_at"
+                  ":postage, :count, :last_executed_script, %1, :created_at, :updated_at"
                   ") "
                   "ON CONFLICT(job_number, drop_number, year, month, version) DO UPDATE SET "
                   "html_display_state = excluded.html_display_state, "
@@ -769,7 +793,7 @@ bool FHDBManager::saveJobState(const QString& jobNumber, const QString& dropNumb
                   "postage = excluded.postage, "
                   "count = excluded.count, "
                   "last_executed_script = excluded.last_executed_script, "
-                  "updated_at = excluded.updated_at");
+                  "updated_at = excluded.updated_at").arg(fhStoredVersionSql()));
 
     query.bindValue(":job_number", normalizedJobNumber);
     query.bindValue(":drop_number", normalizedDropNumber);
@@ -810,13 +834,13 @@ bool FHDBManager::loadJobState(const QString& jobNumber, const QString& dropNumb
 
     const QString normalizedJobNumber = jobNumber.trimmed();
     const QString normalizedDropNumber = dropNumber.trimmed().isEmpty() ? "1" : dropNumber.trimmed();
-    const QString normalizedVersion = normalizeFhVersion(version);
+    const QString normalizedVersion = normalizeVersion(version);
 
     if (normalizedJobNumber.isEmpty()) {
         Logger::instance().warning("FOUR HANDS loadJobState: empty job number");
         return false;
     }
-    if (!isSupportedFhVersion(normalizedVersion)) {
+    if (!isSupportedVersion(normalizedVersion)) {
         Logger::instance().warning(QString("FOUR HANDS loadJobState: invalid version '%1' requested").arg(version));
         return false;
     }
@@ -829,7 +853,7 @@ bool FHDBManager::loadJobState(const QString& jobNumber, const QString& dropNumb
                       "WHERE job_number = :job_number AND drop_number = :drop_number "
                       "AND year = :year AND month = :month "
                       "AND %1 = :version "
-                      "LIMIT 1")
+                      "ORDER BY (version = :version) DESC, updated_at DESC, id DESC LIMIT 1")
                       .arg(fhVersionSqlExpr()));
     query.bindValue(":job_number", normalizedJobNumber);
     query.bindValue(":drop_number", normalizedDropNumber);
@@ -862,7 +886,7 @@ bool FHDBManager::loadJobState(const QString& jobNumber, const QString& dropNumb
     postage = query.value("postage").toString();
     count = query.value("count").toString();
     lastExecutedScript = query.value("last_executed_script").toString();
-    versionOut = normalizeFhVersion(query.value("version").toString());
+    versionOut = normalizeVersion(query.value("version").toString());
 
     Logger::instance().info(QString("FOUR HANDS job state loaded for %1 drop %2 version %3 %4/%5: postage=%6, count=%7, locked=%8")
                                 .arg(normalizedJobNumber, normalizedDropNumber, normalizedVersion, year, month, postage, count, postageDataLocked ? "true" : "false"));

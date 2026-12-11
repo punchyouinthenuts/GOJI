@@ -10944,7 +10944,7 @@ li.checked::marker { content: &quot;\2612&quot;; }
           </item>
           <item>
            <property name="text">
-            <string>RESIDENTIAL</string>
+            <string>BRAND</string>
            </property>
           </item>
          </widget>

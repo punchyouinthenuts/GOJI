@@ -27,20 +27,18 @@ BASE_DIR = Path(r"C:\Goji\AUTOMATION\FOUR HANDS")
 ARCHIVE_DIR = BASE_DIR / "ARCHIVE"
 MANIFEST_FILE = BASE_DIR / ".goji_fourhands_state.json"
 
-RES_DIR = BASE_DIR / "RESIDENTIAL"
+BRAND_DIR = BASE_DIR / "BRAND"
 HOSP_DIR = BASE_DIR / "HOSPITALITY"
 
-RES_OUTPUT_DIR = RES_DIR / "OUTPUT"
+BRAND_OUTPUT_DIR = BRAND_DIR / "OUTPUT"
 HOSP_OUTPUT_DIR = HOSP_DIR / "OUTPUT"
 
-RES_SOURCE = RES_OUTPUT_DIR / "FOUR HANDS (R).csv"
+BRAND_SOURCE = BRAND_OUTPUT_DIR / "FOUR HANDS (B).csv"
 HOSP_SOURCE = HOSP_OUTPUT_DIR / "FOUR HANDS (H).csv"
 
-PRIMARY_DEST = Path(r"C:\Users\JCox\Desktop\PPWK Temp")
-FALLBACK_DEST = Path(r"C:\Users\JCox\Desktop\MOVE TO BUSKRO")
 FOUR_HANDS_NAS_BASE = Path(r"\\NAS1069D9\AMPrintData")
 
-VERSION_ORDER = ["RESIDENTIAL", "HOSPITALITY"]
+VERSION_ORDER = ["BRAND", "HOSPITALITY"]
 LOOKBOOK_FOLDER_RE = re.compile(r"^([0-9]+)_LookBookLabels$")
 REQUIRED_LOOKBOOK_DIRS = [
     Path("."),
@@ -58,8 +56,8 @@ temp_files_created = []
 
 def _normalize_version(raw: str) -> str:
     value = str(raw).strip().upper()
-    if value in ("R", "RES", "RESIDENTIAL"):
-        return "RESIDENTIAL"
+    if value in ("B", "BRAND", "R", "RES", "RESIDENTIAL"):
+        return "BRAND"
     if value in ("H", "HOSP", "HOSPITALITY"):
         return "HOSPITALITY"
     return ""
@@ -100,6 +98,10 @@ def _load_manifest() -> dict:
     outputs = manifest.get("outputs", {})
     if not isinstance(outputs, dict):
         outputs = {}
+    if "RESIDENTIAL" in outputs:
+        outputs.setdefault("BRAND", outputs.pop("RESIDENTIAL"))
+    if "RESIDENTIAL_DATA_PATH" in outputs:
+        outputs.setdefault("DATA_PATH", outputs.pop("RESIDENTIAL_DATA_PATH"))
 
     manifest["versions_present"] = versions_present
     manifest["versions_complete"] = versions_complete
@@ -216,18 +218,18 @@ def _ensure_local_final_csv(source: Path, final_path: Path) -> Path:
 
 
 def _copy_required_csv_to_destination(local_csv: Path, final_path: Path):
-    _verify_regular_readable_nonzero(local_csv, "Finalized Residential CSV")
+    _verify_regular_readable_nonzero(local_csv, "Finalized FOUR HANDS CSV")
     if not final_path.parent.exists() or not final_path.parent.is_dir():
-        raise NotADirectoryError(f"Residential DATA folder is unavailable: {final_path.parent}")
+        raise NotADirectoryError(f"FOUR HANDS DATA folder is unavailable: {final_path.parent}")
 
     if final_path.exists():
         if not final_path.is_file():
-            raise ValueError(f"Residential CSV destination exists but is not a file: {final_path}")
+            raise ValueError(f"FOUR HANDS CSV destination exists but is not a file: {final_path}")
         if _same_file_content(local_csv, final_path):
-            print(f"Residential CSV already delivered and verified: {final_path}")
+            print(f"FOUR HANDS CSV already delivered and verified: {final_path}")
             return final_path
         raise FileExistsError(
-            f"Residential CSV destination already exists and differs. Source: {local_csv} Destination: {final_path}"
+            f"FOUR HANDS CSV destination already exists and differs. Source: {local_csv} Destination: {final_path}"
         )
 
     temp_path = _goji_temp_path(final_path)
@@ -237,7 +239,7 @@ def _copy_required_csv_to_destination(local_csv: Path, final_path: Path):
     except Exception:
         _cleanup_temp(temp_path)
         raise
-    print(f"Residential CSV delivered and verified: {final_path}")
+    print(f"FOUR HANDS CSV delivered and verified: {final_path}")
     return final_path
 
 
@@ -317,11 +319,8 @@ def _find_previous_indd(current_year: int, current_job: int):
     return None
 
 
-def _deliver_residential(local_csv: Path, year: str, job_number: str) -> Path:
-    if not year.isdigit():
-        raise ValueError(f"Residential network year must be numeric: {year!r}")
+def _prepare_network_data_dir(production_year: int, job_number: str) -> Path:
     current_job = int(job_number)
-    production_year = date.today().year
     root = _lookbook_root(production_year, job_number)
     was_complete, missing = _inspect_lookbook_tree(root)
 
@@ -336,33 +335,12 @@ def _deliver_residential(local_csv: Path, year: str, job_number: str) -> Path:
             target_indd = root / f"{job_number}_FH_LookBook_Label.indd"
             _copy_optional_indd(previous_indd, target_indd)
 
-    data_dir = root / "HP Indigo" / "DATA"
-    dest_path = data_dir / local_csv.name
-    _copy_required_csv_to_destination(local_csv, dest_path)
-    return data_dir
-
-
-def _pick_hospitality_destination_root() -> Path:
-    try:
-        if PRIMARY_DEST.is_dir():
-            return PRIMARY_DEST
-    except Exception:
-        pass
-    return FALLBACK_DEST
-
-
-def _deliver_hospitality(local_csv: Path) -> Path:
-    dest_root = _pick_hospitality_destination_root()
-    _require_dir(dest_root)
-    dest_path = dest_root / local_csv.name
-    shutil.copy2(local_csv, dest_path)
-    print(f"Copied to destination: {dest_path}")
-    return dest_path
+    return root / "HP Indigo" / "DATA"
 
 
 def _version_root(version: str) -> Path:
-    if version == "RESIDENTIAL":
-        return RES_DIR
+    if version == "BRAND":
+        return BRAND_DIR
     if version == "HOSPITALITY":
         return HOSP_DIR
     raise ValueError(f"Unsupported FOUR HANDS version: {version}")
@@ -425,11 +403,11 @@ def _clear_version_tree_preserve_io(version_root: Path):
                 pass
 
 
-def _emit_residential_marker(data_path: Path):
-    print("=== FH_RESIDENTIAL_DATA_PATH ===")
-    print("RESIDENTIAL")
+def _emit_final_data_path(data_path: Path):
+    # GOJI reads these markers to show the shared network folder once the job is complete.
+    print("=== FH_DATA_PATH ===")
     print(str(data_path))
-    print("=== END_FH_RESIDENTIAL_DATA_PATH ===")
+    print("=== END_FH_DATA_PATH ===")
 
 
 def _cleanup_created_temps():
@@ -438,7 +416,6 @@ def _cleanup_created_temps():
 
 
 def main() -> int:
-    residential_marker_path = None
     try:
         if len(sys.argv) != 7:
             print("FAILURE: Wrong number of arguments.")
@@ -452,7 +429,7 @@ def main() -> int:
         version = _normalize_version(sys.argv[6])
 
         if not version:
-            print(f"FAILURE: Invalid version argument: {sys.argv[6]!r}. Expected RESIDENTIAL or HOSPITALITY.")
+            print(f"FAILURE: Invalid version argument: {sys.argv[6]!r}. Expected BRAND or HOSPITALITY.")
             return 2
         if not drop_number.isdigit():
             print(f"FAILURE: drop_number must be numeric digits only. Got: {drop_number!r}")
@@ -476,11 +453,11 @@ def main() -> int:
         if manifest_drop and manifest_drop != drop_number:
             print(f"WARNING: Manifest drop number {manifest_drop!r} does not match argument {drop_number!r}.")
 
-        marker_paren = "(R)" if version == "RESIDENTIAL" else "(H)"
-        if version == "RESIDENTIAL":
-            source = RES_SOURCE
-            output_dir = RES_OUTPUT_DIR
-            version_root = RES_DIR
+        marker_paren = "(B)" if version == "BRAND" else "(H)"
+        if version == "BRAND":
+            source = BRAND_SOURCE
+            output_dir = BRAND_OUTPUT_DIR
+            version_root = BRAND_DIR
         else:
             source = HOSP_SOURCE
             output_dir = HOSP_OUTPUT_DIR
@@ -495,10 +472,21 @@ def main() -> int:
         renamed_path = output_dir / renamed_name
         local_csv = _ensure_local_final_csv(source, renamed_path)
 
-        if version == "RESIDENTIAL":
-            residential_marker_path = _deliver_residential(local_csv, year, job_number)
-        else:
-            _deliver_hospitality(local_csv)
+        if not year.isdigit():
+            raise ValueError(f"FOUR HANDS job year must be numeric: {year!r}")
+        data_dir = _prepare_network_data_dir(date.today().year, job_number)
+        _copy_required_csv_to_destination(local_csv, data_dir / local_csv.name)
+
+        for completed_version in manifest["versions_complete"]:
+            if completed_version == version:
+                continue
+            completed_csv = Path(manifest["outputs"][completed_version])
+            delivered_csv = data_dir / completed_csv.name
+            # This also delivers Hospitality jobs completed by the old script.
+            if not completed_csv.exists() and delivered_csv.is_file():
+                _verify_regular_readable_nonzero(delivered_csv, "Previously delivered FOUR HANDS CSV")
+            else:
+                _copy_required_csv_to_destination(completed_csv, delivered_csv)
 
         if version not in manifest["versions_complete"]:
             manifest["versions_complete"].append(version)
@@ -507,8 +495,7 @@ def main() -> int:
             if complete_version in manifest["versions_complete"] and complete_version in versions_present
         ]
         manifest["outputs"][version] = str(renamed_path)
-        if version == "RESIDENTIAL" and residential_marker_path is not None:
-            manifest["outputs"]["RESIDENTIAL_DATA_PATH"] = str(residential_marker_path)
+        manifest["outputs"]["DATA_PATH"] = str(data_dir)
         _save_manifest_atomic(manifest)
         print(f"Marked version complete: {version}")
 
@@ -519,8 +506,6 @@ def main() -> int:
         if incomplete_versions:
             print("Remaining FOUR HANDS versions are not complete; skipping archive and cleanup.")
             print(f"Remaining versions: {', '.join(incomplete_versions)}")
-            if version == "RESIDENTIAL" and residential_marker_path is not None:
-                _emit_residential_marker(residential_marker_path)
             print("=== SUCCESS ===")
             return 0
 
@@ -551,8 +536,7 @@ def main() -> int:
             MANIFEST_FILE.unlink()
             print(f"Manifest removed: {MANIFEST_FILE}")
 
-        if version == "RESIDENTIAL" and residential_marker_path is not None:
-            _emit_residential_marker(residential_marker_path)
+        _emit_final_data_path(data_dir)
         print("=== SUCCESS ===")
         return 0
 

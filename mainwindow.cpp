@@ -4192,7 +4192,7 @@ void MainWindow::populateFHJobMenu()
     validJobs.reserve(jobs.size());
     for (QMap<QString, QString> row : std::as_const(jobs)) {
         const QString version = row.value("version").trimmed().toUpper();
-        if (version != "RESIDENTIAL" && version != "HOSPITALITY") {
+        if (!FHDBManager::isSupportedVersion(version)) {
             logToTerminal(QString("Open Job: Skipping FH job %1 (%2-%3 D%4) due to invalid/blank version '%5'")
                               .arg(row.value("job_number"), row.value("year"), row.value("month"),
                                    row.value("drop_number"), row.value("version")));
@@ -4224,7 +4224,7 @@ void MainWindow::populateFHJobMenu()
                                row.value("drop_number"), row.value("version")));
     };
     spec.actionText = [](const OpenJobMenuHelper::JobRow& row) {
-        const QString version = row.value("version").trimmed().toUpper();
+        const QString version = row.value("display_version", row.value("version"));
         return QString("Drop %1 %2 (%3)").arg(row.value("drop_number"), version, row.value("job_number"));
     };
     spec.configureAction = [](QAction* action, const OpenJobMenuHelper::JobRow& row) {
@@ -4236,7 +4236,7 @@ void MainWindow::populateFHJobMenu()
     };
     spec.onTriggered = [this](const OpenJobMenuHelper::JobRow& row) {
         const QString version = row.value("version").trimmed().toUpper();
-        if (version != "RESIDENTIAL" && version != "HOSPITALITY") {
+        if (!FHDBManager::isSupportedVersion(version)) {
             logToTerminal(QString("Open Job: blocked FOUR HANDS load for invalid/blank version '%1'").arg(row.value("version")));
             return;
         }
@@ -4258,8 +4258,8 @@ void MainWindow::loadFHJob(const QString& jobNumber, const QString& dropNumber,
         return;
     }
 
-    const QString normalizedVersion = version.trimmed().toUpper();
-    if (normalizedVersion != "RESIDENTIAL" && normalizedVersion != "HOSPITALITY") {
+    const QString normalizedVersion = FHDBManager::normalizeVersion(version);
+    if (!FHDBManager::isSupportedVersion(normalizedVersion)) {
         logToTerminal(QString("Open Job: blocked FOUR HANDS load for invalid/blank version '%1'").arg(version));
         return;
     }

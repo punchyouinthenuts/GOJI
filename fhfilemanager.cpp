@@ -84,12 +84,12 @@ bool FHFileManager::createJobFolder(const QString& jobNumber, const QString& dro
     const QString base = getJobFolderPath(jobNumber, dropNumber, year, month);
     if (!createDirectoryIfNotExists(base)) return false;
 
-    // FOUR HANDS job state uses split RESIDENTIAL/HOSPITALITY folders.
+    // FOUR HANDS job state uses split BRAND/HOSPITALITY folders.
     // Keep ORIGINAL at the job root for dropped XLSX/ZIP files.
     const QStringList subs = {
         "ORIGINAL",
-        "RESIDENTIAL/INPUT",
-        "RESIDENTIAL/OUTPUT",
+        "BRAND/INPUT",
+        "BRAND/OUTPUT",
         "HOSPITALITY/INPUT",
         "HOSPITALITY/OUTPUT"
     };
@@ -120,8 +120,8 @@ bool FHFileManager::createBaseDirectories()
         getOutputPath(),
         getArchivePath(),
         // Split-framework directories used by FOUR HANDS scripts.
-        getBasePath() + "/RESIDENTIAL/INPUT",
-        getBasePath() + "/RESIDENTIAL/OUTPUT",
+        getBasePath() + "/BRAND/INPUT",
+        getBasePath() + "/BRAND/OUTPUT",
         getBasePath() + "/HOSPITALITY/INPUT",
         getBasePath() + "/HOSPITALITY/OUTPUT",
         getScriptsPath()
