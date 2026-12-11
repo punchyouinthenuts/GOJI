@@ -1,32 +1,32 @@
 {
-  "version": "1.4.005",
-  "notes": "Run Weekly Merge now renames the PresortReports, TT, and PT PDFs in place in PPWK Temp for STANDARD Weekly PC jobs.",
-  "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.005/goji-1.4.005.zip",
-  "filename": "goji-1.4.005.zip",
-  "checksum": "1bddea4267d14167ba52e94a221f98681b05bf7399cee8c850aae9e08a3fd853",
+  "version": "1.4.006",
+  "notes": "FOUR HANDS uses BRAND and (B) for new work. Residential source files are still accepted and completed jobs retain their historical names.",
+  "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.006/goji-1.4.006.zip",
+  "filename": "goji-1.4.006.zip",
+  "checksum": "aab4ae3734648f0b1427053ad9216b12ddf38315f5c475168bdffd0c2c81f80d",
   "schemaVersion": 1,
   "packages": {
     "full": {
-      "version": "1.4.005",
-      "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.005/goji-1.4.005.zip",
-      "filename": "goji-1.4.005.zip",
-      "checksum": "1bddea4267d14167ba52e94a221f98681b05bf7399cee8c850aae9e08a3fd853",
-      "size": 81410006
+      "version": "1.4.006",
+      "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.006/goji-1.4.006.zip",
+      "filename": "goji-1.4.006.zip",
+      "checksum": "aab4ae3734648f0b1427053ad9216b12ddf38315f5c475168bdffd0c2c81f80d",
+      "size": 83179413
     },
     "delta": {
-      "fromVersion": "1.4.004",
-      "toVersion": "1.4.005",
-      "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.005/goji-1.4.004-to-1.4.005.zip",
-      "filename": "goji-1.4.004-to-1.4.005.zip",
-      "checksum": "3e01e489dd4f57bf22bb42b21e74719505029cbae9646e7758e1b1e6b384524f",
-      "size": 53754736
+      "fromVersion": "1.4.005",
+      "toVersion": "1.4.006",
+      "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.006/goji-1.4.005-to-1.4.006.zip",
+      "filename": "goji-1.4.005-to-1.4.006.zip",
+      "checksum": "9ef7424ad997327b0986cc9f57ebc09e651c6dd362dc8909f5e29ed89831f596",
+      "size": 54888382
     }
   },
   "manifest": {
-    "releaseVersion": "1.4.005",
-    "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.005/goji-1.4.005-manifest.json",
-    "filename": "goji-1.4.005-manifest.json",
-    "checksum": "abd9fae4b614b55b46b0f37c2148255201cf253a7f688f125d0c2cf01c06ff12",
-    "size": 19969
+    "releaseVersion": "1.4.006",
+    "url": "https://github.com/punchyouinthenuts/GOJI/releases/download/1.4.006/goji-1.4.006-manifest.json",
+    "filename": "goji-1.4.006-manifest.json",
+    "checksum": "72866f5fc7dfea7f5235e6003b6dac4098058b34de5316e58f7e5ffb592b8f89",
+    "size": 20722
   }
 }
